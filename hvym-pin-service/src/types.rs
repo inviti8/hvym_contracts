@@ -39,6 +39,9 @@ pub enum DataKey {
     Review(Address),
     /// Set once an admin has slashed a pinner
     Slashed(Address),
+    /// Escrow owed to a publisher whose refund could not be delivered when
+    /// its slot was freed (i128). Paid out by claim_refund.
+    Refund(Address),
 }
 
 // =============================================================================
@@ -193,6 +196,23 @@ pub struct FlagEvent {
 pub struct SlashEvent {
     pub pinner: Address,
     pub amount: u32,
+}
+
+/// A slot was freed but its escrow could not be sent to the publisher;
+/// `owed` is the publisher's total claimable balance afterwards.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefundOwedEvent {
+    pub publisher: Address,
+    pub amount: u32,
+    pub owed: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefundClaimedEvent {
+    pub publisher: Address,
+    pub amount: i128,
 }
 
 /// How long a pinner that reached the flag threshold must wait for an

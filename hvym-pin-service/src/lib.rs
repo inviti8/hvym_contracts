@@ -11,7 +11,8 @@ mod pinner;
 mod slots;
 
 use types::{
-    DataKey, Kind, PinEvent, PinService, PinSlot, PinnedEvent, Pinner, UnpinEvent,
+    DataKey, Kind, PinEvent, PinService, PinSlot, PinnedEvent, Pinner, RefundClaimedEvent,
+    UnpinEvent,
     HVYMPIN, NUM_SLOTS,
 };
 use storage::{storage_g, storage_has};
@@ -20,6 +21,8 @@ use storage::{storage_g, storage_has};
 mod test;
 #[cfg(test)]
 mod rent_tests;
+#[cfg(test)]
+mod refund_tests;
 
 #[contract]
 pub struct PinServiceContract;
@@ -124,8 +127,8 @@ impl PinServiceContract {
         let cid_bytes = cid_to_bytes(&e, &cid);
         let cid_hash: BytesN<32> = e.crypto().sha256(&cid_bytes).into();
 
-        // Check duplicate CID
-        if slots::check_duplicate_cid(&e, &cid_hash, &config) {
+        // Check duplicate CID (per publisher)
+        if slots::check_duplicate_cid(&e, &caller, &cid_hash, &config) {
             panic!("duplicate cid");
         }
 
@@ -360,14 +363,10 @@ impl PinServiceContract {
             panic!("slot not expired");
         }
 
-        // Refund remaining escrow to publisher
-        if slot.escrow_balance > 0 {
-            token_client.transfer(
-                &e.current_contract_address(),
-                &slot.publisher,
-                &(slot.escrow_balance as i128),
-            );
-        }
+        // Refund remaining escrow to publisher. Anyone may call this, so a
+        // refund that cannot be delivered is recorded as claimable instead
+        // of failing the call.
+        slots::refund_escrow(&e, &token_client, &slot.publisher, slot.escrow_balance);
 
         let cid_hash = slot.cid_hash.clone();
 
@@ -408,14 +407,9 @@ impl PinServiceContract {
         let refund = slot.escrow_balance;
         let cid_hash = slot.cid_hash.clone();
 
-        // Refund remaining escrow
-        if refund > 0 {
-            token_client.transfer(
-                &e.current_contract_address(),
-                &slot.publisher,
-                &(refund as i128),
-            );
-        }
+        // Refund remaining escrow. If the publisher cannot receive it the
+        // amount becomes claimable (claim_refund) and the slot is still freed.
+        slots::refund_escrow(&e, &token_client, &slot.publisher, refund);
 
         // Delete slot
         slots::delete_slot(&e, slot_id);
@@ -429,6 +423,48 @@ impl PinServiceContract {
             .publish((symbol_short!("UNPIN"), symbol_short!("request")), event);
 
         refund
+    }
+
+    /// Pay out escrow that could not be refunded when the caller's slot was
+    /// freed. Returns the amount paid.
+    pub fn claim_refund(e: Env, caller: Address) -> i128 {
+        caller.require_auth();
+
+        let key = DataKey::Refund(caller.clone());
+        let amount: i128 = e.storage().persistent().get(&key).unwrap_or(0);
+        if amount <= 0 {
+            panic!("no refund to claim");
+        }
+
+        let config: PinService = e
+            .storage()
+            .persistent()
+            .get(&DataKey::PinService)
+            .unwrap();
+        let token_client = token::Client::new(&e, &config.pay_token);
+
+        // Clear the record before paying. If the transfer fails the whole
+        // call fails and the record is kept.
+        e.storage().persistent().remove(&key);
+        token_client.transfer(&e.current_contract_address(), &caller, &amount);
+
+        e.events().publish(
+            (symbol_short!("REFUND"), symbol_short!("claimed")),
+            RefundClaimedEvent {
+                publisher: caller,
+                amount,
+            },
+        );
+
+        amount
+    }
+
+    /// Escrow owed to `address` from slots whose refund could not be delivered.
+    pub fn refund_owed(e: Env, address: Address) -> i128 {
+        e.storage()
+            .persistent()
+            .get(&DataKey::Refund(address))
+            .unwrap_or(0)
     }
 
     // =========================================================================

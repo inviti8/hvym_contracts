@@ -500,8 +500,13 @@ fn test_create_pin_rejects_overflow() {
 #[should_panic(expected = "duplicate cid")]
 fn test_create_pin_rejects_duplicate_cid() {
     let (env, client, admin, pay_token_client, _) = setup_test_env();
-    create_test_pin(&env, &client, &pay_token_client, &admin, "QmSameCID");
-    create_test_pin(&env, &client, &pay_token_client, &admin, "QmSameCID");
+    let publisher = Address::generate(&env);
+    mint_tokens(&pay_token_client, &admin, &publisher, &1_000_000);
+    let cid = String::from_val(&env, &"QmSameCID");
+    let filename = String::from_val(&env, &"testfile.bin");
+    let gateway = String::from_val(&env, &"https://gateway.test");
+    client.create_pin(&publisher, &cid, &filename, &gateway, &MIN_OFFER_PRICE, &MIN_PIN_QTY);
+    client.create_pin(&publisher, &cid, &filename, &gateway, &MIN_OFFER_PRICE, &MIN_PIN_QTY);
 }
 
 #[test]
