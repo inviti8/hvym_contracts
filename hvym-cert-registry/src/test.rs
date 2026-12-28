@@ -1137,3 +1137,134 @@ fn rotate_emits_event_with_bumped_serial() {
     assert_eq!(evt.new_fingerprint, fp_v2);
     assert_eq!(evt.new_expires_at, new_exp);
 }
+
+// ── M-5: the global index is paged ──────────────────────────────────────────
+
+fn register_n(env: &Env, client: &CertRegistryContractClient, n: u32) -> StdVec<Address> {
+    let (sk, member_pk) = make_member(env, 0x5A);
+    let mut apps = StdVec::new();
+    for i in 0..n {
+        let app = Address::generate(env);
+        let args = make_register_args(
+            env, &sk, app.clone(), member_pk.clone(),
+            AppKind::Other, fingerprint(env, (i % 251) as u8), FUTURE_EXP, i as u64,
+        );
+        client.register_app_ca(
+            &args.app, &args.member_pk, &args.kind, &args.fp, &args.alg,
+            &args.expires_at, &args.nonce, &args.payload, &args.signature,
+        );
+        apps.push(app);
+    }
+    apps
+}
+
+#[test]
+fn m5_unpaged_listing_refuses_large_registry() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = setup(&env);
+
+    // One full page: the unpaged listing still works.
+    register_n(&env, &client, crate::APPS_PAGE_SIZE);
+    assert_eq!(client.list_active_apps().len(), crate::APPS_PAGE_SIZE);
+
+    // One more app and it refuses instead of loading an unbounded index.
+    register_n(&env, &client, 1);
+    assert!(client.try_list_active_apps().is_err());
+}
+
+#[test]
+fn m5_index_entries_stay_bounded() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = setup(&env);
+    let page = crate::APPS_PAGE_SIZE;
+    let n = 2 * page + 5;
+    let apps = register_n(&env, &client, n);
+
+    assert_eq!(client.app_count(), n);
+    assert_eq!(client.app_page_count(), 3);
+
+    // No stored index entry ever holds more than one page of addresses.
+    env.as_contract(&client.address, || {
+        for p in 0..3u32 {
+            let stored: soroban_sdk::Vec<Address> = env
+                .storage()
+                .persistent()
+                .get(&crate::DataKey::AllApps(p))
+                .unwrap();
+            assert!(stored.len() <= page);
+        }
+        assert!(!env.storage().persistent().has(&crate::DataKey::AllApps(3)));
+    });
+
+    // Pages hold the apps in registration order, with nothing lost.
+    let mut listed = StdVec::new();
+    for p in 0..client.app_page_count() {
+        let page_apps = client.list_apps_page(&p);
+        assert_eq!(page_apps.len(), if p < 2 { page } else { 5 });
+        for a in page_apps.iter() {
+            listed.push(a);
+        }
+    }
+    assert_eq!(listed, apps);
+    assert_eq!(client.list_apps_page(&3).len(), 0);
+    assert_eq!(client.list_active_apps_page(&99).len(), 0);
+}
+
+#[test]
+fn m5_paged_listing_filters_revoked() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = setup(&env);
+    let page = crate::APPS_PAGE_SIZE;
+    let apps = register_n(&env, &client, page + 3);
+
+    // revoke one app in each page
+    client.revoke_by_app(&apps[1]);
+    client.revoke_by_app(&apps[page as usize + 1]);
+
+    let p0 = client.list_active_apps_page(&0);
+    let p1 = client.list_active_apps_page(&1);
+    assert_eq!(p0.len(), page - 1);
+    assert_eq!(p1.len(), 2);
+    assert!(!p0.contains(&apps[1]));
+    assert!(p0.contains(&apps[0]));
+    assert!(!p1.contains(&apps[page as usize + 1]));
+    assert!(p1.contains(&apps[page as usize]));
+
+    // the raw page still has every address
+    assert_eq!(client.list_apps_page(&0).len(), page);
+}
+
+#[test]
+fn m5_empty_registry_lists_nothing() {
+    let env = Env::default();
+    let client = setup(&env);
+    assert_eq!(client.app_count(), 0);
+    assert_eq!(client.app_page_count(), 0);
+    assert_eq!(client.list_active_apps().len(), 0);
+    assert_eq!(client.list_active_apps_page(&0).len(), 0);
+}
+
+/// Documents the trust semantics: is_trusted is true for any self-registered
+/// app, whoever the "member" key belongs to. It is not a roster check.
+#[test]
+fn m5_is_trusted_true_for_non_member_key() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = setup(&env);
+
+    // a key that belongs to no roster member anywhere
+    let (sk, stranger_pk) = make_member(&env, 0x99);
+    let app = Address::generate(&env);
+    let fp = fingerprint(&env, 0x77);
+    let args = make_register_args(
+        &env, &sk, app.clone(), stranger_pk, AppKind::Other, fp.clone(), FUTURE_EXP, 1,
+    );
+    client.register_app_ca(
+        &args.app, &args.member_pk, &args.kind, &args.fp, &args.alg,
+        &args.expires_at, &args.nonce, &args.payload, &args.signature,
+    );
+    assert!(client.is_trusted(&app, &fp));
+}

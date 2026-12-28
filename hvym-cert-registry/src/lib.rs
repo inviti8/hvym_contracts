@@ -32,6 +32,12 @@ const PAYLOAD_BUF_LEN: usize = 512;
 /// contracts). 80 leaves headroom for any future Address variants.
 const ADDR_STR_BUF_LEN: usize = 80;
 
+/// Number of app addresses per `AllApps(page)` entry. Registration is
+/// permissionless, so the global index must not live in one ever-growing
+/// entry: a page is written at most `APPS_PAGE_SIZE` times and then never
+/// again, and listing reads one page (plus its records) per call.
+pub const APPS_PAGE_SIZE: u32 = 30;
+
 // ── Data types ──────────────────────────────────────────────────────────────
 
 #[contracttype]
@@ -56,7 +62,11 @@ pub enum CertStatus {
 pub enum DataKey {
     AppCa(Address),
     AppsByMember(BytesN<32>),
-    AllApps,
+    /// One page of the global index, in registration order:
+    /// page -> Vec<Address> with at most `APPS_PAGE_SIZE` entries.
+    AllApps(u32),
+    /// Total number of registered apps (u32).
+    AppCount,
 }
 
 #[contracttype]
@@ -178,14 +188,23 @@ impl CertRegistryContract {
         e.storage().persistent().set(&key, &record);
 
         // 7. Append to indexes.
-        let all_key = DataKey::AllApps;
-        let mut all: Vec<Address> = e
+        //    The global index is paged: only the last, partly filled page is
+        //    rewritten, so the cost of registering does not grow with the
+        //    number of apps already registered.
+        let count: u32 = e
             .storage()
             .persistent()
-            .get(&all_key)
+            .get(&DataKey::AppCount)
+            .unwrap_or(0);
+        let page_key = DataKey::AllApps(count / APPS_PAGE_SIZE);
+        let mut page: Vec<Address> = e
+            .storage()
+            .persistent()
+            .get(&page_key)
             .unwrap_or_else(|| Vec::new(&e));
-        all.push_back(app_address.clone());
-        e.storage().persistent().set(&all_key, &all);
+        page.push_back(app_address.clone());
+        e.storage().persistent().set(&page_key, &page);
+        e.storage().persistent().set(&DataKey::AppCount, &(count + 1));
 
         let by_member_key = DataKey::AppsByMember(member_pubkey.clone());
         let mut by_member: Vec<Address> = e
@@ -344,6 +363,14 @@ impl CertRegistryContract {
 
     /// Fast trust check used by C2PA verifiers. True iff record exists,
     /// stored status is `Active`, `now < expires_at`, and fingerprint matches.
+    ///
+    /// This is NOT a roster membership check. Registration is permissionless:
+    /// any app address can register itself under any ed25519 key that signs
+    /// the payload, so `true` only means "this app registered this
+    /// fingerprint and it has not been revoked or expired". It says nothing
+    /// about whether the record's `member_pubkey` belongs to a real roster
+    /// member. A verifier that needs that must read `get_app_ca` and check
+    /// `member_pubkey` against the roster itself.
     pub fn is_trusted(e: Env, app_address: Address, fingerprint: BytesN<32>) -> bool {
         let key = DataKey::AppCa(app_address);
         let rec: AppCaRecord = match e.storage().persistent().get(&key) {
@@ -368,15 +395,28 @@ impl CertRegistryContract {
     /// All registered apps whose stored status is `Active`. Does not filter
     /// by expiry — that requires per-record reads, which callers can do
     /// selectively via `is_trusted` or `get_app_ca`.
+    ///
+    /// Only for small registries: it works while everything fits in one page
+    /// (`app_count() <= APPS_PAGE_SIZE`) and panics beyond that, because an
+    /// unbounded listing cannot fit in one call's budget. Callers should use
+    /// `app_page_count` + `list_active_apps_page`.
     pub fn list_active_apps(e: Env) -> Vec<Address> {
-        let all: Vec<Address> = e
-            .storage()
-            .persistent()
-            .get(&DataKey::AllApps)
-            .unwrap_or_else(|| Vec::new(&e));
+        if Self::app_count(e.clone()) > APPS_PAGE_SIZE {
+            panic!("too many apps: use list_active_apps_page");
+        }
+        Self::list_active_apps_page(e, 0)
+    }
 
+    /// The apps in page `page` of the global index (registration order,
+    /// `APPS_PAGE_SIZE` per page) whose stored status is `Active`. Like
+    /// `list_active_apps` it does not filter by expiry. A page past the end
+    /// is empty. The result can be shorter than the page (revoked apps are
+    /// left out), so iterate pages `0..app_page_count()` rather than stopping
+    /// at the first short one.
+    pub fn list_active_apps_page(e: Env, page: u32) -> Vec<Address> {
+        let apps = Self::list_apps_page(e.clone(), page);
         let mut active = Vec::new(&e);
-        for app in all.iter() {
+        for app in apps.iter() {
             let key = DataKey::AppCa(app.clone());
             if let Some(rec) = e.storage().persistent().get::<_, AppCaRecord>(&key) {
                 if rec.status == CertStatus::Active {
@@ -385,6 +425,28 @@ impl CertRegistryContract {
             }
         }
         active
+    }
+
+    /// Every app address in page `page` of the global index, whatever its
+    /// status. Reads a single entry. A page past the end is empty.
+    pub fn list_apps_page(e: Env, page: u32) -> Vec<Address> {
+        e.storage()
+            .persistent()
+            .get(&DataKey::AllApps(page))
+            .unwrap_or_else(|| Vec::new(&e))
+    }
+
+    /// Total number of apps ever registered (including revoked ones).
+    pub fn app_count(e: Env) -> u32 {
+        e.storage()
+            .persistent()
+            .get(&DataKey::AppCount)
+            .unwrap_or(0)
+    }
+
+    /// Number of pages in the global index.
+    pub fn app_page_count(e: Env) -> u32 {
+        Self::app_count(e).div_ceil(APPS_PAGE_SIZE)
     }
 }
 
