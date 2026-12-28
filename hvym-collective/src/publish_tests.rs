@@ -182,45 +182,29 @@ fn m7_non_member_cannot_spoof_publisher() {
 }
 
 #[test]
-fn m7_member_cannot_name_another_publisher() {
-    let s = setup();
-    let liar = member(&s);
-    let victim = member(&s);
-    let before = s.pay.balance(&liar);
-
-    assert!(s
-        .collective
-        .try_publish_file(&liar, &victim.to_string(), &st(&s, CID_V0))
-        .is_err());
-    assert!(s
-        .collective
-        .try_publish_file(&liar, &st(&s, "SomePublisher"), &st(&s, CID_V0))
-        .is_err());
-    assert!(s
-        .collective
-        .try_publish_encrypted_share(&liar, &victim.to_string(), &st(&s, "someone"), &st(&s, CID_V0))
-        .is_err());
-    assert_eq!(s.pay.balance(&liar), before);
-}
-
-#[test]
-fn m7_member_publishes_as_itself() {
+fn m7_event_names_the_caller_whatever_publisher_says() {
+    // Nodes pass their encryption public key as "publisher", so it stays
+    // free text; what cannot be forged is the caller recorded beside it.
     let s = setup();
     let user = member(&s);
-    let own = user.to_string();
+    let victim = member(&s);
+    let key = st(&s, "x25519-public-key-of-the-node");
     let before = s.pay.balance(&user);
 
-    s.collective.publish_file(&user, &own, &st(&s, CID_V0));
+    s.collective.publish_file(&user, &key, &st(&s, CID_V0));
     let (_, _, data) = s.env.events().all().last().unwrap();
     let evt = PublishFileEvent::try_from_val(&s.env, &data).unwrap();
-    assert_eq!(evt.publisher, own);
+    assert_eq!(evt.caller, user);
+    assert_eq!(evt.publisher, key);
     assert_eq!(evt.ipfs_hash, st(&s, CID_V0));
 
+    // Claiming someone else's name as publisher still records the real caller
     s.collective
-        .publish_encrypted_share(&user, &own, &st(&s, "recipient"), &st(&s, CID_V0));
+        .publish_encrypted_share(&user, &victim.to_string(), &st(&s, "recipient"), &st(&s, CID_V0));
     let (_, _, data) = s.env.events().all().last().unwrap();
     let evt = PublishEncryptedEvent::try_from_val(&s.env, &data).unwrap();
-    assert_eq!(evt.publisher, own);
+    assert_eq!(evt.caller, user);
+    assert_ne!(evt.caller, victim);
 
     assert_eq!(s.pay.balance(&user), before - 2 * MINT_FEE as i128);
 }

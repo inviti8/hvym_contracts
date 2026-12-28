@@ -23,6 +23,10 @@ pub struct RemoveEvent {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PublishFileEvent {
+    /// The account that signed the call. This is who published.
+    pub caller: Address,
+    /// Supplied by the caller and not checked: nodes put their encryption
+    /// public key here. Trust it only as "what this caller says its key is".
     pub publisher: String,
     pub ipfs_hash: String,
 }
@@ -30,6 +34,10 @@ pub struct PublishFileEvent {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PublishEncryptedEvent {
+    /// The account that signed the call. This is who published.
+    pub caller: Address,
+    /// Supplied by the caller and not checked: nodes put their encryption
+    /// public key here. Trust it only as "what this caller says its key is".
     pub publisher: String,
     pub recipient: String,
     pub ipfs_hash: String,
@@ -373,7 +381,7 @@ impl CollectiveContract {
     /// the address that signed.
     pub fn publish_file(e: Env, caller: Address, publisher: String, ipfs_hash: String) {
         caller.require_auth();
-        Self::require_member_publisher(&e, &caller, &publisher);
+        Self::require_member_publisher(&e, &caller);
 
         // The hash -> publisher record belongs to whoever published first;
         // another member cannot replace it while it lives.
@@ -400,6 +408,7 @@ impl CollectiveContract {
         
         // Publish file event
         let event = PublishFileEvent {
+            caller: caller.clone(),
             publisher,
             ipfs_hash,
         };
@@ -410,7 +419,7 @@ impl CollectiveContract {
     /// caller's own address string. `recipient` is not verified.
     pub fn publish_encrypted_share(e: Env, caller: Address, publisher: String, recipient: String, ipfs_hash: String) {
         caller.require_auth();
-        Self::require_member_publisher(&e, &caller, &publisher);
+        Self::require_member_publisher(&e, &caller);
         let collective: Collective = e.storage().persistent().get(&Datakey::Collective).unwrap();
         let client = token::Client::new(&e, &collective.pay_token);
         let balance = client.balance(&caller);
@@ -424,6 +433,7 @@ impl CollectiveContract {
 
         // Publish encrypted share event
         let event = PublishEncryptedEvent {
+            caller: caller.clone(),
             publisher,
             recipient,
             ipfs_hash,
@@ -610,14 +620,14 @@ impl CollectiveContract {
         true
     }
 
-    /// The caller (already authenticated) must be a member, and the
-    /// publisher string it supplies must be its own address.
-    fn require_member_publisher(e: &Env, caller: &Address, publisher: &String) {
+    /// The caller (already authenticated) must be a member. The publisher
+    /// string stays free text (nodes pass their encryption public key), so
+    /// every publish event also carries the caller's address: readers bind
+    /// the two, and nobody can publish under a key without being on record
+    /// as the account that did it.
+    fn require_member_publisher(e: &Env, caller: &Address) {
         if !Self::is_member(e.clone(), caller.clone()) {
-            panic!("unauthorized");
-        }
-        if *publisher != Address::to_string(caller) {
-            panic!("publisher must be the caller");
+            panic!("unauthorized: members only");
         }
     }
 
