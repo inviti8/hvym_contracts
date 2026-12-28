@@ -75,7 +75,6 @@ pub enum Datakey {
     Collective,
     Admin,
     AdminList,
-    /// Temporary: ipfs_hash -> Address of the member that published it
     /// (publisher account, ipfs hash): that this member published this hash
     Published(Address, String),
 }
@@ -377,9 +376,10 @@ impl CollectiveContract {
         contract_id
     }
 
-    /// Publish a file. Members only. `publisher` must be the caller's own
-    /// address string: it is what the PUBLISH event carries, so it has to be
-    /// the address that signed.
+    /// Publish a file. Members only. `publisher` is free text supplied by
+    /// the caller (nodes pass their encryption public key); the event also
+    /// carries `caller`, the account that signed. Readers must key on
+    /// `caller` and treat `publisher` only as that caller's claim.
     pub fn publish_file(e: Env, caller: Address, publisher: String, ipfs_hash: String) {
         caller.require_auth();
         Self::require_member_publisher(&e, &caller);
@@ -411,8 +411,9 @@ impl CollectiveContract {
         e.events().publish((symbol_short!("PUBLISH"), symbol_short!("file")), event);
     }
 
-    /// Publish an encrypted share. Members only; `publisher` must be the
-    /// caller's own address string. `recipient` is not verified.
+    /// Publish an encrypted share. Members only. `publisher` and
+    /// `recipient` are not verified; the event also carries `caller`, the
+    /// account that signed, and readers must key on that.
     pub fn publish_encrypted_share(e: Env, caller: Address, publisher: String, recipient: String, ipfs_hash: String) {
         caller.require_auth();
         Self::require_member_publisher(&e, &caller);
