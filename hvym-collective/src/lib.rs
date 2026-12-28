@@ -76,7 +76,8 @@ pub enum Datakey {
     Admin,
     AdminList,
     /// Temporary: ipfs_hash -> Address of the member that published it
-    Published(String),
+    /// (publisher account, ipfs hash): that this member published this hash
+    Published(Address, String),
 }
 
 #[contracttype]
@@ -383,14 +384,9 @@ impl CollectiveContract {
         caller.require_auth();
         Self::require_member_publisher(&e, &caller);
 
-        // The hash -> publisher record belongs to whoever published first;
-        // another member cannot replace it while it lives.
-        let published_key = Datakey::Published(ipfs_hash.clone());
-        if let Some(owner) = e.storage().temporary().get::<_, Address>(&published_key) {
-            if owner != caller {
-                panic!("already published by another member");
-            }
-        }
+        // Recorded per (caller, hash): one member publishing a hash never
+        // stops another member from publishing the same hash.
+        let published_key = Datakey::Published(caller.clone(), ipfs_hash.clone());
 
         let collective: Collective = e.storage().persistent().get(&Datakey::Collective).unwrap();
         let client = token::Client::new(&e, &collective.pay_token);
@@ -404,7 +400,7 @@ impl CollectiveContract {
         client.transfer(&caller, &e.current_contract_address(), &mint_fee);
 
         // Store the mapping from IPFS hash to publisher
-        e.storage().temporary().set(&published_key, &caller);
+        e.storage().temporary().set(&published_key, &true);
         
         // Publish file event
         let event = PublishFileEvent {

@@ -218,35 +218,23 @@ fn m7_admin_counts_as_member() {
 }
 
 #[test]
-fn m7_publish_record_cannot_be_overwritten_by_another_member() {
+fn m7_publishing_a_hash_does_not_lock_out_other_members() {
     let s = setup();
     let first = member(&s);
     let second = member(&s);
     let hash = st(&s, CID_V0);
 
     s.collective.publish_file(&first, &first.to_string(), &hash);
-    assert!(s
-        .collective
-        .try_publish_file(&second, &second.to_string(), &hash)
-        .is_err());
+    // A member who got there first cannot stop the author publishing it
+    s.collective.publish_file(&second, &second.to_string(), &hash);
 
-    // the record is namespaced and still names the first publisher
     s.env.as_contract(&s.collective.address, || {
-        let owner: Address = s
-            .env
-            .storage()
-            .temporary()
-            .get(&crate::Datakey::Published(hash.clone()))
-            .unwrap();
-        assert_eq!(owner, first);
+        let t = s.env.storage().temporary();
+        assert!(t.has(&crate::Datakey::Published(first.clone(), hash.clone())));
+        assert!(t.has(&crate::Datakey::Published(second.clone(), hash.clone())));
         // nothing is stored under the bare hash string any more
-        assert!(!s.env.storage().temporary().has(&hash));
+        assert!(!t.has(&hash));
     });
-
-    // the original publisher may publish it again, others may publish other hashes
-    s.collective.publish_file(&first, &first.to_string(), &hash);
-    s.collective
-        .publish_file(&second, &second.to_string(), &st(&s, CID_V0_B));
 }
 
 #[test]

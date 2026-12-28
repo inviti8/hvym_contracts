@@ -1578,3 +1578,17 @@ fn test_slash_resets_flags_and_ends_flagging() {
     assert!(client.try_flag_pinner(&late, &target).is_err());
     assert_eq!(client.review_started(&target), None);
 }
+
+#[test]
+fn test_lapsed_review_does_not_block_new_reports() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    let old = flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    let started = client.review_started(&target).unwrap();
+
+    env.ledger().set_timestamp(started + WEEK);
+    // The old review is over; a new report starts a fresh count
+    assert_eq!(client.flag_pinner(&old[0], &target), 1);
+    assert_eq!(client.review_started(&target), None);
+    assert!(client.try_slash_pinner(&admin, &target).is_err());
+}

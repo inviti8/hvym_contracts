@@ -284,8 +284,14 @@ pub fn flag_pinner(
 
     // Once under review there is nothing more to report; this also keeps
     // the list of flaggers no longer than the threshold.
-    if review_started(env, pinner_addr).is_some() {
-        panic!("under review");
+    // A review that ran out with no admin decision is over: its reports
+    // are dropped and this flag starts a fresh count.
+    if let Some(started) = review_started(env, pinner_addr) {
+        if env.ledger().timestamp() < started.saturating_add(REVIEW_PERIOD_SECS) {
+            panic!("under review");
+        }
+        clear_flag_records(env, pinner_addr);
+        pinner.flags = 0;
     }
 
     // Check duplicate flag
