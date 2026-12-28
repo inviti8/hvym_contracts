@@ -365,7 +365,7 @@ fn test_deploy_ipfs_token() {
     collective.set_opus_token(&admin, &opus_token_addr, &100);
 
     let name = String::from_val(&env, &"MyFile");
-    let ipfs_hash = String::from_val(&env, &"QmHash");
+    let ipfs_hash = String::from_val(&env, &"QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG");
     let file_type = String::from_val(&env, &"image/png");
     let gateways = String::from_val(&env, &"https://ipfs.io");
     let ipns_hash: Option<String> = None;
@@ -438,8 +438,10 @@ fn test_emits_publish_events() {
     );
     let collective = CollectiveContractClient::new(&env, &contract_id);
 
+    // Publishing is for members, and the publisher is the caller itself
+    collective.join(&user);
     let ipfs_hash = String::from_val(&env, &"SomeHash");
-    let publisher_key = String::from_val(&env, &"SomePublisher");
+    let publisher_key = user.to_string();
     let recipient_key = String::from_val(&env, &"SomeReciever");
 
     collective.publish_file(&user, &publisher_key, &ipfs_hash);

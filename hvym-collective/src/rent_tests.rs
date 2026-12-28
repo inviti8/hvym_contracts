@@ -304,7 +304,9 @@ fn test_rent_estimation_publish_operations() {
     );
 
     let ipfs_hash = String::from_val(&env, &"QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG");
-    let publisher = String::from_val(&env, &"publisher_key_123");
+    // Publishing is for members, and the publisher is the caller itself
+    collective.join(&user);
+    let publisher = user.to_string();
     let recipient = String::from_val(&env, &"recipient_key_456");
 
     let mut usages: Vec<ResourceUsage> = Vec::new();

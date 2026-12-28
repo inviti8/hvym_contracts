@@ -67,6 +67,8 @@ pub enum Datakey {
     Collective,
     Admin,
     AdminList,
+    /// Temporary: ipfs_hash -> Address of the member that published it
+    Published(String),
 }
 
 #[contracttype]
@@ -314,6 +316,11 @@ impl CollectiveContract {
         if !Self::is_member(e.clone(), caller.clone()) {
             panic!("unauthorized");
         }
+
+        // Junk strings must not earn a token and a reward
+        if !is_plausible_cid(&ipfs_hash) {
+            panic!("invalid ipfs hash");
+        }
         
         let collective: Collective = storage_g(e.clone(), Kind::Permanent, Datakey::Collective).expect("cound not find collective");
         let client = token::Client::new(&e, &collective.pay_token);
@@ -330,7 +337,10 @@ impl CollectiveContract {
         let symbol = String::from_val(&e, &"HVYMFILE");
         let published = ledger.timestamp();
         let wasm_hash = e.deployer().upload_contract_wasm(PINTHEON_IPFS_TOKEN_WASM);
-        let salt = hash_string(&e, &ipfs_hash);
+        // The token address depends on who deploys it as well as on the CID.
+        // With the CID alone, the first member to see a public CID could take
+        // the only collective-deployed token for it and lock its author out.
+        let salt = ipfs_token_salt(&e, &caller, &ipfs_hash);
         let constructor_args: Vec<Val> = (caller.clone(), name.clone(), symbol.clone(), ipfs_hash.clone(), file_type.clone(), gateways.clone(), _ipns_hash.clone()).into_val(&e);
 
         let contract_id = Self::deploy_contract(e.clone(), caller.clone(), wasm_hash.clone(), salt.clone(), constructor_args.clone());
@@ -358,8 +368,22 @@ impl CollectiveContract {
         contract_id
     }
 
+    /// Publish a file. Members only. `publisher` must be the caller's own
+    /// address string: it is what the PUBLISH event carries, so it has to be
+    /// the address that signed.
     pub fn publish_file(e: Env, caller: Address, publisher: String, ipfs_hash: String) {
         caller.require_auth();
+        Self::require_member_publisher(&e, &caller, &publisher);
+
+        // The hash -> publisher record belongs to whoever published first;
+        // another member cannot replace it while it lives.
+        let published_key = Datakey::Published(ipfs_hash.clone());
+        if let Some(owner) = e.storage().temporary().get::<_, Address>(&published_key) {
+            if owner != caller {
+                panic!("already published by another member");
+            }
+        }
+
         let collective: Collective = e.storage().persistent().get(&Datakey::Collective).unwrap();
         let client = token::Client::new(&e, &collective.pay_token);
         let balance = client.balance(&caller);
@@ -372,9 +396,7 @@ impl CollectiveContract {
         client.transfer(&caller, &e.current_contract_address(), &mint_fee);
 
         // Store the mapping from IPFS hash to publisher
-        let publisher_bytes: String = publisher.into_val(&e);
-        let ipfs_hash_bytes: String = ipfs_hash.into_val(&e);
-        e.storage().temporary().set(&ipfs_hash_bytes, &publisher_bytes);
+        e.storage().temporary().set(&published_key, &caller);
         
         // Publish file event
         let event = PublishFileEvent {
@@ -384,8 +406,11 @@ impl CollectiveContract {
         e.events().publish((symbol_short!("PUBLISH"), symbol_short!("file")), event);
     }
 
+    /// Publish an encrypted share. Members only; `publisher` must be the
+    /// caller's own address string. `recipient` is not verified.
     pub fn publish_encrypted_share(e: Env, caller: Address, publisher: String, recipient: String, ipfs_hash: String) {
         caller.require_auth();
+        Self::require_member_publisher(&e, &caller, &publisher);
         let collective: Collective = e.storage().persistent().get(&Datakey::Collective).unwrap();
         let client = token::Client::new(&e, &collective.pay_token);
         let balance = client.balance(&caller);
@@ -585,6 +610,17 @@ impl CollectiveContract {
         true
     }
 
+    /// The caller (already authenticated) must be a member, and the
+    /// publisher string it supplies must be its own address.
+    fn require_member_publisher(e: &Env, caller: &Address, publisher: &String) {
+        if !Self::is_member(e.clone(), caller.clone()) {
+            panic!("unauthorized");
+        }
+        if *publisher != Address::to_string(caller) {
+            panic!("publisher must be the caller");
+        }
+    }
+
     fn require_admin_auth(e: Env, caller: Address) {
         if !Self::is_admin(e.clone(), caller.clone()) {
             panic!("unauthorized: admin access required");
@@ -620,6 +656,46 @@ fn hash_string(env: &Env, s: &String) -> BytesN<32> {
     let mut b = Bytes::new(env);
     b.copy_from_slice(0, bytes);
     env.crypto().sha256(&b).to_bytes()
+}
+
+/// Longest ipfs_hash accepted (and the size of hash_string's buffer).
+const MAX_CID_LEN: usize = 100;
+
+/// Salt for a file token: sha256(caller address string || ipfs_hash). The
+/// address string has a fixed length, so the two parts cannot run together.
+fn ipfs_token_salt(env: &Env, caller: &Address, ipfs_hash: &String) -> BytesN<32> {
+    let addr = Address::to_string(caller);
+    let addr_len = addr.len() as usize;
+    let hash_len = ipfs_hash.len() as usize;
+    let mut buf = [0u8; 100 + MAX_CID_LEN];
+    addr.copy_into_slice(&mut buf[..addr_len]);
+    ipfs_hash.copy_into_slice(&mut buf[addr_len..addr_len + hash_len]);
+    let mut b = Bytes::new(env);
+    b.copy_from_slice(0, &buf[..addr_len + hash_len]);
+    env.crypto().sha256(&b).to_bytes()
+}
+
+/// Shape check only, not a full CID parse: a CIDv0 ("Qm" + 44 base58
+/// characters, 46 in all) or a base32 CIDv1 ("b" prefix, at least the 59
+/// characters of a sha2-256 CID), ASCII letters and digits only.
+fn is_plausible_cid(s: &String) -> bool {
+    let len = s.len() as usize;
+    if len < 46 || len > MAX_CID_LEN {
+        return false;
+    }
+    let mut buf = [0u8; MAX_CID_LEN];
+    let bytes = &mut buf[..len];
+    s.copy_into_slice(bytes);
+    if !bytes.iter().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    if bytes[0] == b'Q' && bytes[1] == b'm' {
+        len == 46
+    } else if bytes[0] == b'b' {
+        len >= 59
+    } else {
+        false
+    }
 }
 
 fn validate_negative_amount(amount: i128)-> bool {
@@ -668,3 +744,4 @@ fn storage_p<T: IntoVal<Env, Val>>(env: Env, value: T, kind: Kind, key: Datakey)
 
 mod test;
 mod rent_tests;
+mod publish_tests;
