@@ -793,10 +793,56 @@ fn test_admin_authorization_in_existing_functions() {
     assert_eq!(pay_token_client.balance(&admin2), 50);
 }
 
+// ---------------------------------------------------------------------------
+// Authorization: every other test here runs under mock_all_auths, which makes
+// a missing require_auth invisible. These run with no authorizations at all:
+// naming an admin as the caller must not be enough.
+// ---------------------------------------------------------------------------
 
+fn collective_with_member<'a>(env: &Env) -> (CollectiveContractClient<'a>, Address, Address) {
+    env.mock_all_auths();
+    let admin = Address::generate(env);
+    let user = Address::generate(env);
+    let (pay_token_client, pay_token_addr) = create_token_contract(env, &admin);
+    mint_tokens(&pay_token_client, &admin, &user, &100);
+    let collective = CollectiveContractClient::new(
+        env,
+        &env.register(CollectiveContract, (&admin, 10_u32, 5_u32, &pay_token_addr, 3_u32, 10_u32)),
+    );
+    collective.join(&user);
+    (collective, admin, user)
+}
 
+#[test]
+fn test_remove_needs_the_admins_signature() {
+    let env = Env::default();
+    let (collective, admin, user) = collective_with_member(&env);
+    env.set_auths(&[]);
+    assert!(collective.try_remove(&admin, &user).is_err());
+    assert_eq!(collective.is_member(&user), true);
+}
 
+#[test]
+fn test_remove_admin_needs_the_admins_signature() {
+    let env = Env::default();
+    let (collective, admin, _user) = collective_with_member(&env);
+    let second = Address::generate(&env);
+    collective.add_admin(&admin, &second);
+    env.set_auths(&[]);
+    assert!(collective.try_remove_admin(&admin, &second).is_err());
+    // remove() takes the admin path for an admin target; same rule
+    assert!(collective.try_remove(&admin, &second).is_err());
+    assert_eq!(collective.is_admin(&second), true);
+}
 
-
-
-
+#[test]
+fn test_signed_admin_can_still_remove() {
+    let env = Env::default();
+    let (collective, admin, user) = collective_with_member(&env);
+    let second = Address::generate(&env);
+    collective.add_admin(&admin, &second);
+    assert_eq!(collective.remove(&admin, &user), true);
+    assert_eq!(collective.remove(&admin, &second), true);
+    assert_eq!(collective.is_member(&user), false);
+    assert_eq!(collective.is_admin(&second), false);
+}

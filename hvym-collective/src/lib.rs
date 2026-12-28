@@ -251,14 +251,13 @@ impl CollectiveContract {
     }
 
     pub fn remove(e: Env, admin_caller: Address, member_to_remove: Address) -> bool {
-        // Only allow admins to remove members
-        if !Self::is_admin(e.clone(), admin_caller.clone()) {
-            panic!("unauthorized: admin access required");
-        }
+        // Only an admin who signed this call may remove members. Being named
+        // as the caller is not enough: the admin list is public.
+        Self::require_admin_auth(e.clone(), admin_caller.clone());
 
-        // If the member is an admin, use the admin removal function
+        // If the member is an admin, use the admin removal path
         if Self::is_admin(e.clone(), member_to_remove.clone()) {
-            return Self::remove_admin(e, admin_caller, member_to_remove);
+            return Self::remove_admin_unchecked(e, member_to_remove);
         }
 
         // Handle regular member removal
@@ -544,10 +543,13 @@ impl CollectiveContract {
     }
     
     pub fn remove_admin(e: Env, caller: Address, admin_to_remove: Address) -> bool {
-        // Only allow admins to remove other admins
-        if !Self::is_admin(e.clone(), caller.clone()) {
-            panic!("unauthorized: admin access required");
-        }
+        // Only an admin who signed this call may remove other admins
+        Self::require_admin_auth(e.clone(), caller);
+        Self::remove_admin_unchecked(e, admin_to_remove)
+    }
+
+    /// Removes an admin. The caller must already have been authenticated.
+    fn remove_admin_unchecked(e: Env, admin_to_remove: Address) -> bool {
         
         let admin_list: Vec<Address> = e.storage().persistent().get(&Datakey::AdminList).unwrap();
         

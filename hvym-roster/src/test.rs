@@ -806,3 +806,57 @@ fn test_get_canon_after_update() {
     // Get canon should return the updated canon
     assert_eq!(roster.get_canon(&user), Some(updated_canon));
 }
+
+// ---------------------------------------------------------------------------
+// Authorization: every other test here runs under mock_all_auths, which makes
+// a missing require_auth invisible. These run with no authorizations at all:
+// naming an admin (or the member) as the caller must not be enough.
+// ---------------------------------------------------------------------------
+
+fn roster_with_member<'a>(env: &Env) -> (RosterContractClient<'a>, Address, Address) {
+    env.mock_all_auths();
+    let admin = Address::generate(env);
+    let user = Address::generate(env);
+    let (pay_token_client, pay_token_addr) = create_token_contract(env, &admin);
+    mint_tokens(&pay_token_client, &admin, &user, &100);
+    let roster = RosterContractClient::new(
+        env,
+        &env.register(RosterContract, (&admin, 10_u32, &pay_token_addr)),
+    );
+    roster.join(&admin, &user, &String::from_val(env, &"Alice"), &String::from_val(env, &"alice_canon"));
+    (roster, admin, user)
+}
+
+#[test]
+fn test_remove_needs_the_admins_signature() {
+    let env = Env::default();
+    let (roster, admin, user) = roster_with_member(&env);
+    env.set_auths(&[]);
+    assert!(roster.try_remove(&admin, &user).is_err());
+    assert_eq!(roster.is_member(&user), true);
+}
+
+#[test]
+fn test_remove_admin_needs_the_admins_signature() {
+    let env = Env::default();
+    let (roster, admin, _user) = roster_with_member(&env);
+    let second = Address::generate(&env);
+    roster.add_admin(&admin, &second);
+    env.set_auths(&[]);
+    assert!(roster.try_remove_admin(&admin, &second).is_err());
+    // remove() takes the admin path for an admin target; same rule
+    assert!(roster.try_remove(&admin, &second).is_err());
+    assert_eq!(roster.is_admin(&second), true);
+}
+
+#[test]
+fn test_update_canon_needs_the_callers_signature() {
+    let env = Env::default();
+    let (roster, admin, user) = roster_with_member(&env);
+    let forged = String::from_val(&env, &"forged");
+    env.set_auths(&[]);
+    // Posing as the member, and posing as an admin
+    assert!(roster.try_update_canon(&user, &user, &forged).is_err());
+    assert!(roster.try_update_canon(&admin, &user, &forged).is_err());
+    assert_eq!(roster.get_canon(&user), Some(String::from_val(&env, &"alice_canon")));
+}

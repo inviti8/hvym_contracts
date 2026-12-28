@@ -85,6 +85,11 @@ impl Token {
         gateways: String,
         ipns_hash: Option<String>,
     ) {
+        // Only the token's administrator may change what it points at. The
+        // address passed in must be that administrator, and must have signed.
+        if admin != read_administrator(&e) {
+            panic!("unauthorized: not the token administrator");
+        }
         admin.require_auth();
         
         // Read existing metadata

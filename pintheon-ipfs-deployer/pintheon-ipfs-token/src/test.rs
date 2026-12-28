@@ -305,3 +305,43 @@ fn test_file_metadata() {
     assert_eq!(token.gateways(&user), new_gateways);
     assert_eq!(token.ipns_hash(&user), new_ipns_hash);
 }
+
+// A stranger who signs for their own address is not the token's administrator.
+#[test]
+fn test_set_file_metadata_only_by_the_administrator() {
+    let e = Env::default();
+    e.mock_all_auths();
+    let admin = Address::generate(&e);
+    let mallory = Address::generate(&e);
+    let token = create_token(&e, &admin);
+
+    let result = token.try_set_file_metadata(
+        &mallory,
+        &SorobanString::from_str(&e, "QmEvil"),
+        &SorobanString::from_str(&e, "text/html"),
+        &SorobanString::from_str(&e, "https://evil.example/"),
+        &None,
+    );
+    assert!(result.is_err());
+    assert_eq!(token.ipfs_hash(&admin), SorobanString::from_str(&e, "QmXyZ123"));
+    assert_eq!(token.gateways(&admin), SorobanString::from_str(&e, "https://ipfs.io/ipfs/"));
+}
+
+// Naming the administrator without their signature is not enough either.
+#[test]
+fn test_set_file_metadata_needs_the_administrators_signature() {
+    let e = Env::default();
+    e.mock_all_auths();
+    let admin = Address::generate(&e);
+    let token = create_token(&e, &admin);
+    e.set_auths(&[]);
+
+    let result = token.try_set_file_metadata(
+        &admin,
+        &SorobanString::from_str(&e, "QmEvil"),
+        &SorobanString::from_str(&e, "text/html"),
+        &SorobanString::from_str(&e, "https://evil.example/"),
+        &None,
+    );
+    assert!(result.is_err());
+}
