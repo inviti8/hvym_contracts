@@ -277,6 +277,11 @@ pub fn flag_pinner(
     }
     let mut pinner: Pinner = env.storage().persistent().get(&pinner_key).unwrap();
 
+    // A slashed pinner has already been dealt with
+    if storage_has(env, &DataKey::Slashed(pinner_addr.clone())) {
+        panic!("pinner slashed");
+    }
+
     // Once under review there is nothing more to report; this also keeps
     // the list of flaggers no longer than the threshold.
     if review_started(env, pinner_addr).is_some() {
@@ -341,6 +346,16 @@ pub fn slash_pinner(
     }
     let mut pinner: Pinner = env.storage().persistent().get(&key).unwrap();
 
+    // Slashing is the answer to a review, and only while that review is
+    // open. A pinner whose review period ran out without a decision, or
+    // who was never put under review (for example because the threshold
+    // was lowered under an existing flag count), cannot be slashed.
+    match review_started(env, pinner_addr) {
+        Some(started)
+            if env.ledger().timestamp() < started.saturating_add(REVIEW_PERIOD_SECS) => {}
+        Some(_) => panic!("review period over"),
+        None => panic!("not under review"),
+    }
     if config.flag_threshold == 0 || pinner.flags < config.flag_threshold {
         panic!("not enough flags");
     }
@@ -349,6 +364,7 @@ pub fn slash_pinner(
     config.fees_collected += amount as i128;
     pinner.staked = 0;
     pinner.active = false;
+    pinner.flags = 0;
     env.storage().persistent().set(&key, &pinner);
     env.storage()
         .persistent()

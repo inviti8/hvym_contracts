@@ -1533,3 +1533,48 @@ fn test_admin_removal_returns_stake_even_under_review() {
     assert_eq!(pay_token_client.balance(&target), before + PINNER_STAKE as i128);
     assert_eq!(client.review_started(&target), None);
 }
+
+#[test]
+fn test_slash_only_during_an_open_review() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    let started = client.review_started(&target).unwrap();
+
+    // The period ran out with no decision: too late to slash
+    env.ledger().set_timestamp(started + WEEK);
+    assert!(client.try_slash_pinner(&admin, &target).is_err());
+    assert_eq!(client.get_pinner(&target).unwrap().staked, PINNER_STAKE);
+
+    // Dismissing the stale reports lets a new review start later
+    client.clear_flags(&admin, &target);
+    flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    assert_eq!(client.slash_pinner(&admin, &target), PINNER_STAKE);
+}
+
+#[test]
+fn test_lowering_the_threshold_does_not_make_a_pinner_slashable() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    let flagger = register_pinner(&env, &client, &pay_token_client, &admin);
+    client.flag_pinner(&flagger, &target);
+
+    client.update_flag_threshold(&admin, &1);
+    assert_eq!(client.review_started(&target), None);
+    assert!(client.try_slash_pinner(&admin, &target).is_err());
+    assert_eq!(client.leave_as_pinner(&target), PINNER_STAKE);
+}
+
+#[test]
+fn test_slash_resets_flags_and_ends_flagging() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    client.slash_pinner(&admin, &target);
+
+    assert_eq!(client.get_pinner(&target).unwrap().flags, 0);
+    assert!(client.try_slash_pinner(&admin, &target).is_err());
+    let late = register_pinner(&env, &client, &pay_token_client, &admin);
+    assert!(client.try_flag_pinner(&late, &target).is_err());
+    assert_eq!(client.review_started(&target), None);
+}
