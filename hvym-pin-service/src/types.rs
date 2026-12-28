@@ -35,6 +35,10 @@ pub enum DataKey {
     Slot(u32),
     Flagged(Address, Address),
     Flaggers(Address),
+    /// When a pinner reached the flag threshold (ledger timestamp)
+    Review(Address),
+    /// Set once an admin has slashed a pinner
+    Slashed(Address),
 }
 
 // =============================================================================
@@ -175,6 +179,25 @@ pub struct JoinPinnerEvent {
 pub struct RemovePinnerEvent {
     pub pinner: Address,
 }
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FlagEvent {
+    pub pinner: Address,
+    pub flagger: Address,
+    pub flags: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlashEvent {
+    pub pinner: Address,
+    pub amount: u32,
+}
+
+/// How long a pinner that reached the flag threshold must wait for an
+/// admin's decision before it may leave with its stake.
+pub const REVIEW_PERIOD_SECS: u64 = 7 * 24 * 60 * 60;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]

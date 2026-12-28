@@ -812,23 +812,39 @@ impl PinServiceContract {
             .unwrap_or(0)
     }
 
+    /// Report a pinner. Flags move no funds; see slash_pinner and clear_flags.
     pub fn flag_pinner(e: Env, caller: Address, pinner_addr: Address) -> u32 {
+        let config: PinService = e
+            .storage()
+            .persistent()
+            .get(&DataKey::PinService)
+            .unwrap();
+        pinner::flag_pinner(&e, &caller, &pinner_addr, &config)
+    }
+
+    /// Admin: slash a pinner that reached the flag threshold. Its stake goes
+    /// to the service's fees. Returns the amount slashed.
+    pub fn slash_pinner(e: Env, admin_addr: Address, pinner_addr: Address) -> u32 {
         let mut config: PinService = e
             .storage()
             .persistent()
             .get(&DataKey::PinService)
             .unwrap();
-        let token_client = token::Client::new(&e, &config.pay_token);
-
-        let result =
-            pinner::flag_pinner(&e, &caller, &pinner_addr, &mut config, &token_client);
-
-        // Save updated config (fees_collected may have changed from remainder)
+        let amount = pinner::slash_pinner(&e, &admin_addr, &pinner_addr, &mut config);
         e.storage()
             .persistent()
             .set(&DataKey::PinService, &config);
+        amount
+    }
 
-        result
+    /// Admin: dismiss the flags against a pinner.
+    pub fn clear_flags(e: Env, admin_addr: Address, pinner_addr: Address) -> bool {
+        pinner::clear_flags(&e, &admin_addr, &pinner_addr)
+    }
+
+    /// Ledger timestamp at which the pinner came under review, if it is.
+    pub fn review_started(e: Env, address: Address) -> Option<u64> {
+        pinner::review_started(&e, &address)
     }
 }
 

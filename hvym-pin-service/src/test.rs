@@ -314,147 +314,6 @@ fn test_leave_as_pinner_returns_stake() {
 }
 
 #[test]
-fn test_leave_as_pinner_no_stake_if_deactivated() {
-    let (env, client, admin, pay_token_client, _) = setup_test_env();
-
-    // Create the pinner to be flagged
-    let target = Address::generate(&env);
-    mint_tokens(&pay_token_client, &admin, &target, &100_000);
-    let node_id = String::from_val(&env, &"12D3KooWtarget");
-    let multiaddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4001");
-    client.join_as_pinner(&target, &node_id, &multiaddr, &5);
-
-    // Create flaggers (who are also pinners)
-    for i in 0..FLAG_THRESHOLD {
-        let flagger = Address::generate(&env);
-        mint_tokens(&pay_token_client, &admin, &flagger, &100_000);
-        let fnode = String::from_val(&env, &"12D3KooWflagger");
-        let faddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4002");
-        client.join_as_pinner(&flagger, &fnode, &faddr, &5);
-        client.flag_pinner(&flagger, &target);
-    }
-
-    // Target should be deactivated now
-    let pinner_data = client.get_pinner(&target).unwrap();
-    assert_eq!(pinner_data.active, false);
-    assert_eq!(pinner_data.staked, 0);
-
-    // Leave should return 0
-    let balance_before = pay_token_client.balance(&target);
-    let refund = client.leave_as_pinner(&target);
-    assert_eq!(refund, 0);
-    // Balance should not change
-    assert_eq!(pay_token_client.balance(&target), balance_before);
-}
-
-#[test]
-fn test_flag_threshold_forfeits_stake() {
-    let (env, client, admin, pay_token_client, _) = setup_test_env();
-
-    let target = Address::generate(&env);
-    mint_tokens(&pay_token_client, &admin, &target, &100_000);
-    let node_id = String::from_val(&env, &"12D3KooWtarget");
-    let multiaddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4001");
-    client.join_as_pinner(&target, &node_id, &multiaddr, &5);
-
-    for _ in 0..FLAG_THRESHOLD {
-        let flagger = Address::generate(&env);
-        mint_tokens(&pay_token_client, &admin, &flagger, &100_000);
-        let fnode = String::from_val(&env, &"12D3KooWflag");
-        let faddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4002");
-        client.join_as_pinner(&flagger, &fnode, &faddr, &5);
-        client.flag_pinner(&flagger, &target);
-    }
-
-    let pinner_data = client.get_pinner(&target).unwrap();
-    assert_eq!(pinner_data.active, false);
-    assert_eq!(pinner_data.staked, 0);
-}
-
-#[test]
-fn test_flag_threshold_distributes_bounty_equally() {
-    let (env, client, admin, pay_token_client, _) = setup_test_env();
-
-    let target = Address::generate(&env);
-    mint_tokens(&pay_token_client, &admin, &target, &100_000);
-    let node_id = String::from_val(&env, &"12D3KooWtarget");
-    let multiaddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4001");
-    client.join_as_pinner(&target, &node_id, &multiaddr, &5);
-
-    let mut flaggers = soroban_sdk::Vec::new(&env);
-    let mut balances_before = soroban_sdk::Vec::new(&env);
-
-    for _ in 0..FLAG_THRESHOLD {
-        let flagger = Address::generate(&env);
-        mint_tokens(&pay_token_client, &admin, &flagger, &100_000);
-        let fnode = String::from_val(&env, &"12D3KooWflag");
-        let faddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4002");
-        client.join_as_pinner(&flagger, &fnode, &faddr, &5);
-
-        let bal = pay_token_client.balance(&flagger);
-        balances_before.push_back(bal);
-        flaggers.push_back(flagger);
-    }
-
-    // Flag from each
-    for i in 0..FLAG_THRESHOLD {
-        let flagger = flaggers.get(i).unwrap();
-        client.flag_pinner(&flagger, &target);
-    }
-
-    // Each flagger should have received stake / num_flaggers
-    let share = PINNER_STAKE as i128 / FLAG_THRESHOLD as i128;
-    for i in 0..FLAG_THRESHOLD {
-        let flagger = flaggers.get(i).unwrap();
-        let before = balances_before.get(i).unwrap();
-        let after = pay_token_client.balance(&flagger);
-        assert_eq!(after - before, share);
-    }
-}
-
-#[test]
-fn test_flag_bounty_remainder_goes_to_fees() {
-    // Use a stake that doesn't divide evenly by threshold
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-    let (pay_token_client, pay_token_addr) = create_token_contract(&env, &admin);
-
-    // pinner_stake = 10, threshold = 3 -> 10/3 = 3 each, remainder = 1
-    let client = PinServiceContractClient::new(
-        &env,
-        &env.register(
-            PinServiceContract,
-            (&admin, PIN_FEE, JOIN_FEE, MIN_PIN_QTY, MIN_OFFER_PRICE, 10_u32, &pay_token_addr, MAX_CYCLES, 3_u32),
-        ),
-    );
-
-    let target = Address::generate(&env);
-    mint_tokens(&pay_token_client, &admin, &target, &100_000);
-    let node_id = String::from_val(&env, &"12D3KooWtarget");
-    let multiaddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4001");
-    client.join_as_pinner(&target, &node_id, &multiaddr, &5);
-
-    let fees_before = client.fees_collected();
-
-    for _ in 0..3 {
-        let flagger = Address::generate(&env);
-        mint_tokens(&pay_token_client, &admin, &flagger, &100_000);
-        let fnode = String::from_val(&env, &"12D3KooWflag");
-        let faddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4002");
-        client.join_as_pinner(&flagger, &fnode, &faddr, &5);
-        client.flag_pinner(&flagger, &target);
-    }
-
-    let fees_after = client.fees_collected();
-    // Remainder of 10 % 3 = 1 should go to fees
-    // Plus 3 * join_fee from flaggers + 1 * join_fee from target = 4 * 50 = 200
-    // Total fees_before was join_fee for the target = 50
-    // After: 50 + 3*50 + 1 = 201
-    assert_eq!(fees_after - fees_before, 3 * JOIN_FEE as i128 + 1);
-}
-
-#[test]
 fn test_admin_remove_pinner_returns_stake() {
     let (env, client, admin, pay_token_client, _) = setup_test_env();
     let pinner = Address::generate(&env);
@@ -1173,37 +1032,6 @@ fn test_flag_pinner_increments_count() {
 }
 
 #[test]
-fn test_flag_pinner_auto_deactivates_at_threshold() {
-    let (env, client, admin, pay_token_client, _) = setup_test_env();
-    let target = register_pinner(&env, &client, &pay_token_client, &admin);
-
-    for _ in 0..FLAG_THRESHOLD {
-        let flagger = register_pinner(&env, &client, &pay_token_client, &admin);
-        client.flag_pinner(&flagger, &target);
-    }
-
-    let pinner_data = client.get_pinner(&target).unwrap();
-    assert_eq!(pinner_data.active, false);
-}
-
-#[test]
-#[should_panic(expected = "pinner inactive")]
-fn test_deactivated_pinner_cannot_collect() {
-    let (env, client, admin, pay_token_client, _) = setup_test_env();
-    let target = register_pinner(&env, &client, &pay_token_client, &admin);
-
-    // Flag to threshold
-    for _ in 0..FLAG_THRESHOLD {
-        let flagger = register_pinner(&env, &client, &pay_token_client, &admin);
-        client.flag_pinner(&flagger, &target);
-    }
-
-    // Create pin and try to collect
-    let (_, slot_id) = create_test_pin(&env, &client, &pay_token_client, &admin, "QmDeactivated");
-    client.collect_pin(&target, &slot_id);
-}
-
-#[test]
 #[should_panic(expected = "already flagged")]
 fn test_flag_pinner_one_flag_per_publisher_per_pinner() {
     let (env, client, admin, pay_token_client, _) = setup_test_env();
@@ -1483,3 +1311,220 @@ fn test_fund_contract() {
 
 // Need alloc for format!
 extern crate alloc;
+
+// =============================================================================
+// Flags are reports: they move no stake. Only an admin slashes.
+// =============================================================================
+
+extern crate std;
+
+const WEEK: u64 = 7 * 24 * 60 * 60;
+
+fn flag_to_threshold<'a>(
+    env: &Env,
+    client: &PinServiceContractClient<'a>,
+    pay_token_client: &token::Client,
+    admin: &Address,
+    target: &Address,
+) -> std::vec::Vec<Address> {
+    let mut flaggers = std::vec![];
+    for _ in 0..FLAG_THRESHOLD {
+        let flagger = register_pinner(env, client, pay_token_client, admin);
+        client.flag_pinner(&flagger, target);
+        flaggers.push(flagger);
+    }
+    flaggers
+}
+
+/// The audit's attack: three throwaway identities join, flag an honest
+/// pinner, and leave. They must end up poorer by their join fees and the
+/// honest pinner must keep its stake and keep working.
+#[test]
+fn test_sybil_flaggers_gain_nothing() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let victim = register_pinner(&env, &client, &pay_token_client, &admin);
+
+    let mut sybils = std::vec![];
+    for _ in 0..FLAG_THRESHOLD {
+        let sybil = register_pinner(&env, &client, &pay_token_client, &admin);
+        client.flag_pinner(&sybil, &victim);
+        client.leave_as_pinner(&sybil);
+        sybils.push(sybil);
+    }
+
+    for sybil in sybils.iter() {
+        assert_eq!(pay_token_client.balance(sybil), 100_000 - JOIN_FEE as i128);
+    }
+    let pinner = client.get_pinner(&victim).unwrap();
+    assert_eq!(pinner.staked, PINNER_STAKE);
+    assert_eq!(pinner.active, true);
+
+    // Still able to earn
+    let (_, slot_id) = create_test_pin(&env, &client, &pay_token_client, &admin, "QmStillWorking");
+    client.collect_pin(&victim, &slot_id);
+}
+
+#[test]
+fn test_threshold_starts_a_review_and_stops_further_flags() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    assert_eq!(client.review_started(&target), None);
+
+    flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    assert_eq!(client.get_pinner(&target).unwrap().flags, FLAG_THRESHOLD);
+    assert!(client.review_started(&target).is_some());
+
+    let late = register_pinner(&env, &client, &pay_token_client, &admin);
+    assert!(client.try_flag_pinner(&late, &target).is_err());
+    assert_eq!(client.get_pinner(&target).unwrap().flags, FLAG_THRESHOLD);
+}
+
+#[test]
+fn test_inactive_pinner_cannot_flag() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    let flagger = register_pinner(&env, &client, &pay_token_client, &admin);
+    client.update_pinner(&flagger, &None, &None, &None, &Some(false));
+    assert!(client.try_flag_pinner(&flagger, &target).is_err());
+}
+
+#[test]
+fn test_admin_slash_sends_stake_to_fees_not_flaggers() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    let flaggers = flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    let fees_before = client.fees_collected();
+    let held_before = client.balance();
+
+    assert_eq!(client.slash_pinner(&admin, &target), PINNER_STAKE);
+
+    assert_eq!(client.fees_collected() - fees_before, PINNER_STAKE as i128);
+    assert_eq!(client.balance(), held_before);
+    for flagger in flaggers.iter() {
+        assert_eq!(pay_token_client.balance(flagger), 100_000 - (JOIN_FEE + PINNER_STAKE) as i128);
+    }
+    let pinner = client.get_pinner(&target).unwrap();
+    assert_eq!(pinner.staked, 0);
+    assert_eq!(pinner.active, false);
+}
+
+#[test]
+fn test_slash_needs_the_threshold_and_an_admin() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    let flagger = register_pinner(&env, &client, &pay_token_client, &admin);
+    client.flag_pinner(&flagger, &target);
+
+    // Below the threshold: not even an admin
+    assert!(client.try_slash_pinner(&admin, &target).is_err());
+
+    for _ in 1..FLAG_THRESHOLD {
+        let other = register_pinner(&env, &client, &pay_token_client, &admin);
+        client.flag_pinner(&other, &target);
+    }
+    // A pinner is not an admin
+    assert!(client.try_slash_pinner(&flagger, &target).is_err());
+    assert!(client.try_clear_flags(&flagger, &target).is_err());
+    // Naming the admin without the admin's signature is not enough
+    env.set_auths(&[]);
+    assert!(client.try_slash_pinner(&admin, &target).is_err());
+    assert!(client.try_clear_flags(&admin, &target).is_err());
+    assert_eq!(client.get_pinner(&target).unwrap().staked, PINNER_STAKE);
+}
+
+#[test]
+fn test_slashed_pinner_cannot_reactivate_or_collect() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    client.slash_pinner(&admin, &target);
+
+    assert!(client.try_update_pinner(&target, &None, &None, &None, &Some(true)).is_err());
+    assert_eq!(client.get_pinner(&target).unwrap().active, false);
+
+    let (_, slot_id) = create_test_pin(&env, &client, &pay_token_client, &admin, "QmSlashed");
+    assert!(client.try_collect_pin(&target, &slot_id).is_err());
+
+    // Leaving returns nothing; joining again costs a fresh stake and starts clean
+    let before = pay_token_client.balance(&target);
+    assert_eq!(client.leave_as_pinner(&target), 0);
+    assert_eq!(pay_token_client.balance(&target), before);
+    let node_id = String::from_val(&env, &"12D3KooWtest");
+    let multiaddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4001");
+    let again = client.join_as_pinner(&target, &node_id, &multiaddr, &5);
+    assert_eq!(again.flags, 0);
+    assert_eq!(again.active, true);
+    assert_eq!(pay_token_client.balance(&target), before - (JOIN_FEE + PINNER_STAKE) as i128);
+    client.update_pinner(&target, &None, &None, &None, &Some(true));
+}
+
+#[test]
+fn test_clear_flags_dismisses_the_reports() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    let flaggers = flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+
+    assert_eq!(client.clear_flags(&admin, &target), true);
+    let pinner = client.get_pinner(&target).unwrap();
+    assert_eq!((pinner.flags, pinner.staked, pinner.active), (0, PINNER_STAKE, true));
+    assert_eq!(client.review_started(&target), None);
+    assert!(client.try_slash_pinner(&admin, &target).is_err());
+
+    // Free to leave with the stake, and the old flag records are gone
+    assert_eq!(client.flag_pinner(&flaggers[0], &target), 1);
+    assert_eq!(client.leave_as_pinner(&target), PINNER_STAKE);
+}
+
+#[test]
+fn test_pinner_under_review_cannot_leave_until_the_period_ends() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    let started = client.review_started(&target).unwrap();
+
+    assert!(client.try_leave_as_pinner(&target).is_err());
+    env.ledger().set_timestamp(started + WEEK - 1);
+    assert!(client.try_leave_as_pinner(&target).is_err());
+
+    // No admin decision within the period: the stake is the pinner's
+    env.ledger().set_timestamp(started + WEEK);
+    let before = pay_token_client.balance(&target);
+    assert_eq!(client.leave_as_pinner(&target), PINNER_STAKE);
+    assert_eq!(pay_token_client.balance(&target), before + PINNER_STAKE as i128);
+}
+
+#[test]
+fn test_paused_pinner_gets_its_stake_back_on_leaving() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let pinner = register_pinner(&env, &client, &pay_token_client, &admin);
+    client.update_pinner(&pinner, &None, &None, &None, &Some(false));
+    let before = pay_token_client.balance(&pinner);
+    assert_eq!(client.leave_as_pinner(&pinner), PINNER_STAKE);
+    assert_eq!(pay_token_client.balance(&pinner), before + PINNER_STAKE as i128);
+}
+
+#[test]
+fn test_flags_do_not_follow_a_pinner_that_rejoins() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    let flagger = register_pinner(&env, &client, &pay_token_client, &admin);
+    client.flag_pinner(&flagger, &target);
+    client.leave_as_pinner(&target);
+
+    let node_id = String::from_val(&env, &"12D3KooWtest");
+    let multiaddr = String::from_val(&env, &"/ip4/127.0.0.1/tcp/4001");
+    assert_eq!(client.join_as_pinner(&target, &node_id, &multiaddr, &5).flags, 0);
+    // The earlier flag record is gone, so the same flagger can report again
+    assert_eq!(client.flag_pinner(&flagger, &target), 1);
+}
+
+#[test]
+fn test_admin_removal_returns_stake_even_under_review() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let target = register_pinner(&env, &client, &pay_token_client, &admin);
+    flag_to_threshold(&env, &client, &pay_token_client, &admin, &target);
+    let before = pay_token_client.balance(&target);
+    client.remove_pinner(&admin, &target);
+    assert_eq!(pay_token_client.balance(&target), before + PINNER_STAKE as i128);
+    assert_eq!(client.review_started(&target), None);
+}
