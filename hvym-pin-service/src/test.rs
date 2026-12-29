@@ -1553,9 +1553,12 @@ fn test_lowering_the_threshold_does_not_make_a_pinner_slashable() {
     let (env, client, admin, pay_token_client, _) = setup_test_env();
     let target = register_pinner(&env, &client, &pay_token_client, &admin);
     let flagger = register_pinner(&env, &client, &pay_token_client, &admin);
+    let flagger2 = register_pinner(&env, &client, &pay_token_client, &admin);
     client.flag_pinner(&flagger, &target);
+    client.flag_pinner(&flagger2, &target);
 
-    client.update_flag_threshold(&admin, &1);
+    // 2 is the lowest threshold an admin may set
+    client.update_flag_threshold(&admin, &2);
     assert_eq!(client.review_started(&target), None);
     assert!(client.try_slash_pinner(&admin, &target).is_err());
     assert_eq!(client.leave_as_pinner(&target), PINNER_STAKE);
@@ -1713,4 +1716,79 @@ fn m4_admin_sets_the_publisher_cap_within_bounds() {
     env.set_auths(&[]);
     assert!(client.try_update_max_publisher_slots(&admin, &10).is_err());
     assert_eq!(client.max_publisher_slots(), 1);
+}
+
+// =============================================================================
+// L-5: admin parameters are validated
+// =============================================================================
+
+fn try_construct(
+    pin_fee: u32,
+    min_pin_qty: u32,
+    min_offer_price: u32,
+    pinner_stake: u32,
+    max_cycles: u32,
+    flag_threshold: u32,
+) -> bool {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let (_, pay_token_addr) = create_token_contract(&env, &admin);
+    let args = (
+        &admin, pin_fee, JOIN_FEE, min_pin_qty, min_offer_price, pinner_stake,
+        &pay_token_addr, max_cycles, flag_threshold,
+    );
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(PinServiceContract, args);
+    }))
+    .is_ok()
+}
+
+#[test]
+fn l5_constructor_rejects_unsafe_parameters() {
+    let ok = |a, b, c, d, e, f| try_construct(a, b, c, d, e, f);
+    assert!(ok(PIN_FEE, MIN_PIN_QTY, MIN_OFFER_PRICE, PINNER_STAKE, MAX_CYCLES, FLAG_THRESHOLD));
+    assert!(ok(PIN_FEE, MIN_PIN_QTY, MIN_OFFER_PRICE, PINNER_STAKE, MAX_CYCLES, 2));
+
+    assert!(!ok(PIN_FEE, MIN_PIN_QTY, MIN_OFFER_PRICE, PINNER_STAKE, MAX_CYCLES, 0));
+    assert!(!ok(PIN_FEE, MIN_PIN_QTY, MIN_OFFER_PRICE, PINNER_STAKE, MAX_CYCLES, 1));
+    assert!(!ok(0, MIN_PIN_QTY, MIN_OFFER_PRICE, PINNER_STAKE, MAX_CYCLES, FLAG_THRESHOLD));
+    assert!(!ok(PIN_FEE, NUM_SLOTS + 1, MIN_OFFER_PRICE, PINNER_STAKE, MAX_CYCLES, FLAG_THRESHOLD));
+    assert!(!ok(PIN_FEE, MIN_PIN_QTY, 0, PINNER_STAKE, MAX_CYCLES, FLAG_THRESHOLD));
+    assert!(!ok(PIN_FEE, MIN_PIN_QTY, MIN_OFFER_PRICE, 0, MAX_CYCLES, FLAG_THRESHOLD));
+    assert!(!ok(
+        PIN_FEE, MIN_PIN_QTY, MIN_OFFER_PRICE, PINNER_STAKE,
+        crate::types::MAX_MAX_CYCLES + 1, FLAG_THRESHOLD
+    ));
+}
+
+#[test]
+fn l5_updates_reject_unsafe_parameters() {
+    let (_, client, admin, _, _) = setup_test_env();
+
+    assert!(client.try_update_flag_threshold(&admin, &0).is_err());
+    assert!(client.try_update_flag_threshold(&admin, &1).is_err());
+    assert!(client.try_update_pin_fee(&admin, &0).is_err());
+    assert!(client.try_update_min_offer_price(&admin, &0).is_err());
+    assert!(client.try_update_pinner_stake(&admin, &0).is_err());
+    assert!(client.try_update_min_pin_qty(&admin, &0).is_err());
+    assert!(client.try_update_min_pin_qty(&admin, &(NUM_SLOTS + 1)).is_err());
+    assert!(client.try_update_max_cycles(&admin, &0).is_err());
+    assert!(client
+        .try_update_max_cycles(&admin, &(crate::types::MAX_MAX_CYCLES + 1))
+        .is_err());
+
+    // nothing changed
+    assert_eq!(client.flag_threshold(), FLAG_THRESHOLD);
+    assert_eq!(client.pin_fee(), PIN_FEE);
+    assert_eq!(client.min_offer_price(), MIN_OFFER_PRICE);
+    assert_eq!(client.pinner_stake_amount(), PINNER_STAKE);
+    assert_eq!(client.min_pin_qty(), MIN_PIN_QTY);
+    assert_eq!(client.max_cycles(), MAX_CYCLES);
+
+    // the limits themselves are accepted
+    client.update_flag_threshold(&admin, &2);
+    client.update_min_pin_qty(&admin, &NUM_SLOTS);
+    client.update_max_cycles(&admin, &crate::types::MAX_MAX_CYCLES);
+    assert_eq!(client.flag_threshold(), 2);
 }

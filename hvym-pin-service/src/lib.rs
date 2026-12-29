@@ -13,7 +13,7 @@ mod slots;
 use types::{
     DataKey, Kind, PinEvent, PinService, PinSlot, PinnedEvent, Pinner, RefundClaimedEvent,
     UnpinEvent,
-    HVYMPIN, NUM_SLOTS,
+    HVYMPIN, MAX_MAX_CYCLES, NUM_SLOTS,
 };
 use storage::{storage_g, storage_has};
 
@@ -45,12 +45,12 @@ impl PinServiceContract {
         max_cycles: u32,
         flag_threshold: u32,
     ) {
-        if max_cycles == 0 {
-            panic!("max_cycles must be > 0");
-        }
-        if min_pin_qty == 0 {
-            panic!("min_pin_qty must be > 0");
-        }
+        check_max_cycles(max_cycles);
+        check_min_pin_qty(min_pin_qty);
+        check_flag_threshold(flag_threshold);
+        check_pin_fee(pin_fee);
+        check_min_offer_price(min_offer_price);
+        check_pinner_stake(pinner_stake);
 
         let config = PinService {
             symbol: HVYMPIN,
@@ -670,6 +670,7 @@ impl PinServiceContract {
 
     pub fn update_pin_fee(e: Env, caller: Address, new_fee: u32) -> bool {
         admin::require_admin_auth(&e, &caller);
+        check_pin_fee(new_fee);
         let mut config: PinService = e
             .storage()
             .persistent()
@@ -698,9 +699,7 @@ impl PinServiceContract {
 
     pub fn update_min_pin_qty(e: Env, caller: Address, new_min: u32) -> bool {
         admin::require_admin_auth(&e, &caller);
-        if new_min == 0 {
-            panic!("min_pin_qty must be > 0");
-        }
+        check_min_pin_qty(new_min);
         let mut config: PinService = e
             .storage()
             .persistent()
@@ -715,6 +714,7 @@ impl PinServiceContract {
 
     pub fn update_min_offer_price(e: Env, caller: Address, new_min: u32) -> bool {
         admin::require_admin_auth(&e, &caller);
+        check_min_offer_price(new_min);
         let mut config: PinService = e
             .storage()
             .persistent()
@@ -741,9 +741,7 @@ impl PinServiceContract {
 
     pub fn update_max_cycles(e: Env, caller: Address, new_max: u32) -> bool {
         admin::require_admin_auth(&e, &caller);
-        if new_max == 0 {
-            panic!("max_cycles must be > 0");
-        }
+        check_max_cycles(new_max);
         let mut config: PinService = e
             .storage()
             .persistent()
@@ -758,6 +756,7 @@ impl PinServiceContract {
 
     pub fn update_flag_threshold(e: Env, caller: Address, new_threshold: u32) -> bool {
         admin::require_admin_auth(&e, &caller);
+        check_flag_threshold(new_threshold);
         let mut config: PinService = e
             .storage()
             .persistent()
@@ -772,6 +771,7 @@ impl PinServiceContract {
 
     pub fn update_pinner_stake(e: Env, caller: Address, new_stake: u32) -> bool {
         admin::require_admin_auth(&e, &caller);
+        check_pinner_stake(new_stake);
         let mut config: PinService = e
             .storage()
             .persistent()
@@ -924,6 +924,57 @@ impl PinServiceContract {
 // =============================================================================
 // Helpers
 // =============================================================================
+
+// Parameter checks, applied in the constructor and in every update_* call.
+
+fn check_max_cycles(v: u32) {
+    if v == 0 {
+        panic!("max_cycles must be > 0");
+    }
+    // a slot that never expires can be held for one fee forever
+    if v > MAX_MAX_CYCLES {
+        panic!("max_cycles too large");
+    }
+}
+
+fn check_min_pin_qty(v: u32) {
+    if v == 0 {
+        panic!("min_pin_qty must be > 0");
+    }
+    // create_pin refuses pin_qty above NUM_SLOTS, so a larger minimum would
+    // make every create_pin fail
+    if v > NUM_SLOTS {
+        panic!("min_pin_qty must be <= 10");
+    }
+}
+
+fn check_flag_threshold(v: u32) {
+    // 0 would mean no number of reports ever opens a review; 1 would let a
+    // single account put any pinner under review
+    if v < 2 {
+        panic!("flag_threshold must be >= 2");
+    }
+}
+
+fn check_pin_fee(v: u32) {
+    // the fee is the only cost of holding a slot (escrow comes back on cancel)
+    if v == 0 {
+        panic!("pin_fee must be > 0");
+    }
+}
+
+fn check_min_offer_price(v: u32) {
+    if v == 0 {
+        panic!("min_offer_price must be > 0");
+    }
+}
+
+fn check_pinner_stake(v: u32) {
+    // an unstaked pinner has nothing to lose when slashed
+    if v == 0 {
+        panic!("pinner_stake must be > 0");
+    }
+}
 
 fn cid_to_bytes(env: &Env, cid: &String) -> Bytes {
     let len = cid.len() as usize;

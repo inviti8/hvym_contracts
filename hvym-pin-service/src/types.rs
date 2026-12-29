@@ -9,6 +9,8 @@ use soroban_sdk::{
 pub const NUM_SLOTS: u32 = 10;
 pub const EPOCH_LENGTH: u32 = 12;
 pub const DAY_IN_LEDGERS: u32 = 17_280;
+/// Longest slot lifetime an admin may configure, in epochs (about 30 days).
+pub const MAX_MAX_CYCLES: u32 = 30 * DAY_IN_LEDGERS / EPOCH_LENGTH;
 
 /// How many live slots one publisher may hold unless an admin changes it
 /// (update_max_publisher_slots).
