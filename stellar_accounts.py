@@ -47,7 +47,7 @@ NETWORK_CONFIGS = {
     },
     "public": {
         "passphrase": "Public Global Stellar Network ; September 2015",
-        "rpc_url": "https://stellar-soroban-public.nodies.app",
+        "rpc_url": "https://mainnet.sorobanrpc.com",
         "horizon_url": "https://horizon.stellar.org",
         "friendbot_url": None,
         "explorer": "https://stellar.expert/explorer/public/account/",
