@@ -440,7 +440,12 @@ def main():
     parser.add_argument('--network', default=None, help='Network to deploy to (testnet, futurenet, public, standalone)')
     parser.add_argument('--wasm-dir', default=WASM_DIR, help='Directory containing WASM files')
     parser.add_argument('--force', action='store_true', help='Force redeploy even if WASM hash matches (e.g. to fix constructor args)')
+    parser.add_argument('--skip', action='append', default=[], metavar='CONTRACT',
+                        help='Leave a contract out of this run (repeatable), e.g. --skip hvym_pin_service')
     args = parser.parse_args()
+    unknown = [name for name in args.skip if name not in CONTRACTS]
+    if unknown:
+        parser.error(f"--skip: not a contract: {', '.join(unknown)} (choose from {', '.join(CONTRACTS)})")
 
     # Resolve network from: CLI flag > STELLAR_NETWORK env var > public (mainnet)
     resolve_network(args.network)
@@ -454,6 +459,9 @@ def main():
     try:
         # Process each contract in order
         for contract in CONTRACTS:
+            if contract in args.skip:
+                print(f"\n=== Skipping {contract} (--skip) ===")
+                continue
             print(f"\n=== Processing {contract} ===")
             
             wasm_path = Path(args.wasm_dir) / f"{contract}.optimized.wasm"
