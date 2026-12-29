@@ -53,6 +53,8 @@ def main():
     dc.resolve_network(args.network)
     deployments = dc.load_deployments()
     kind = "Testnet" if dc.NETWORK == "testnet" else "Mainnet"
+    # the CLI takes an enum argument as JSON: "Mainnet" with its quotes
+    kind_arg = '"' + kind + '"'
     registry_id = args.registry_id or deployments.get(REGISTRY, {}).get("contract_id")
     if not registry_id:
         sys.exit(f"No {REGISTRY} contract_id in {dc.get_deployments_file()}; pass --registry-id")
@@ -84,7 +86,7 @@ def main():
         try:
             invoke(registry_id, args.deployer_acct, [
                 "set_contract_id", "--caller", caller, "--name", name,
-                "--network", kind, "--contract_id", contract_id])
+                "--network", kind_arg, "--contract_id", contract_id])
             print(f"set {name}")
         except RuntimeError as e:
             failed.append(name)
@@ -92,12 +94,12 @@ def main():
     for name in args.skip:
         try:
             has = invoke(registry_id, args.deployer_acct, [
-                "has_contract_id", "--name", name, "--network", kind], send=False)
+                "has_contract_id", "--name", name, "--network", kind_arg], send=False)
             if has.strip() != "true":
                 print(f"{name} is not registered")
                 continue
             invoke(registry_id, args.deployer_acct, [
-                "remove_contract_id", "--caller", caller, "--name", name, "--network", kind])
+                "remove_contract_id", "--caller", caller, "--name", name, "--network", kind_arg])
             print(f"removed {name}")
         except RuntimeError as e:
             failed.append(name)
