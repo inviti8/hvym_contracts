@@ -368,3 +368,80 @@ fn l3_anyone_can_extend_an_idle_collective() {
     // an address that is not a member is not an error
     s.collective.extend_member_ttl(&Address::generate(&s.env));
 }
+
+// ---------------------------------------------------------------------------
+// L-4: the OPUS treasury share and OPUS mint authority can be moved
+// ---------------------------------------------------------------------------
+
+#[test]
+fn l4_treasury_share_can_be_withdrawn_by_an_admin() {
+    let s = setup();
+    let who = member(&s);
+    let recipient = Address::generate(&s.env);
+    assert!(try_deploy(&s, &who, CID_V0).is_some());
+
+    let share = OPUS_REWARD as i128 - PUBLISHER_REWARD;
+    assert_eq!(s.opus.balance(&s.collective.address), share);
+
+    // not for members, and not without the admin's signature
+    assert!(s.collective.try_withdraw_opus(&who, &who).is_err());
+    assert_eq!(s.opus.balance(&s.collective.address), share);
+
+    assert_eq!(s.collective.withdraw_opus(&s.admin, &recipient), share);
+    assert_eq!(s.opus.balance(&recipient), share);
+    assert_eq!(s.opus.balance(&s.collective.address), 0);
+
+    // nothing left
+    assert!(s.collective.try_withdraw_opus(&s.admin, &recipient).is_err());
+}
+
+#[test]
+fn l4_withdraw_opus_needs_the_admins_signature() {
+    let s = setup();
+    let who = member(&s);
+    assert!(try_deploy(&s, &who, CID_V0).is_some());
+    let share = s.opus.balance(&s.collective.address);
+
+    s.env.set_auths(&[]);
+    assert!(s.collective.try_withdraw_opus(&s.admin, &who).is_err());
+    assert_eq!(s.opus.balance(&s.collective.address), share);
+}
+
+#[test]
+fn l4_initial_admin_can_hand_over_opus_mint_authority() {
+    let s = setup();
+    let who = member(&s);
+    let second_admin = Address::generate(&s.env);
+    let successor = Address::generate(&s.env);
+    s.collective.add_admin(&s.admin, &second_admin);
+    let opus_admin = token::StellarAssetClient::new(&s.env, &s.opus.address);
+    assert_eq!(opus_admin.admin(), s.collective.address);
+    assert!(s.collective.is_opus_admin());
+
+    // an added admin cannot take the mint authority
+    assert!(s.collective.try_set_opus_admin(&second_admin, &successor).is_err());
+    assert!(s.collective.try_set_opus_admin(&who, &successor).is_err());
+    assert_eq!(opus_admin.admin(), s.collective.address);
+
+    s.collective.set_opus_admin(&s.admin, &successor);
+    assert_eq!(opus_admin.admin(), successor);
+    assert!(!s.collective.is_opus_admin());
+
+    // the successor mints; the collective still deploys tokens, unrewarded
+    opus_admin.mint(&who, &7);
+    assert!(try_deploy(&s, &who, CID_V0).is_some());
+    assert_eq!(s.opus.balance(&who), 7);
+    assert_eq!(s.opus.balance(&s.collective.address), 0);
+}
+
+#[test]
+fn l4_set_opus_admin_needs_the_initial_admins_signature() {
+    let s = setup();
+    let successor = Address::generate(&s.env);
+    s.env.set_auths(&[]);
+    assert!(s.collective.try_set_opus_admin(&s.admin, &successor).is_err());
+    assert_eq!(
+        token::StellarAssetClient::new(&s.env, &s.opus.address).admin(),
+        s.collective.address
+    );
+}

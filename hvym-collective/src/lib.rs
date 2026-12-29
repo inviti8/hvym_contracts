@@ -53,6 +53,9 @@ const ID: Symbol = symbol_short!("COLLECTIV");
 const ADMIN: Symbol = symbol_short!("admin");
 const HEAVYMETA: Symbol = symbol_short!("HVYM");
 const OPUS: Symbol = symbol_short!("OPUS");
+/// Instance flag: OPUS mint authority has been handed to another address
+/// (set_opus_admin), so this contract can no longer mint rewards.
+const OPUS_MOVED: Symbol = symbol_short!("OPUSMOVED");
 
 // =============================================================================
 // WASM IMPORTS (standardized location for both local and cloud builds)
@@ -368,6 +371,11 @@ impl CollectiveContract {
         // Paid on every call it could be farmed: each call costs mint_fee and
         // minted a full reward, with nothing limiting how often. The token is
         // deployed and its address returned either way.
+        // No reward once mint authority has been handed over: this contract
+        // can no longer mint, and trying would fail the whole deployment.
+        if e.storage().instance().has(&OPUS_MOVED) {
+            return contract_id;
+        }
         let reward_key = Datakey::LastReward(caller.clone());
         let last_reward: Option<u64> = e.storage().persistent().get(&reward_key);
         if let Some(last) = last_reward {
@@ -503,6 +511,51 @@ impl CollectiveContract {
         opus_client.mint(&caller, &allocation);
         
         true
+    }
+
+    /// Admin: send the collective's own OPUS balance (its share of the
+    /// rewards it has minted) to `recipient`. Returns the amount sent.
+    pub fn withdraw_opus(e: Env, caller: Address, recipient: Address) -> i128 {
+        CollectiveContract::require_admin_auth(e.clone(), caller.clone());
+
+        let opus_address: Address = e.storage().instance().get(&OPUS).expect("network not initialized");
+        let opus_client = token::Client::new(&e, &opus_address);
+        let amount = opus_client.balance(&e.current_contract_address());
+        if amount <= 0 {
+            panic!("no opus to withdraw");
+        }
+        opus_client.transfer(&e.current_contract_address(), &recipient, &amount);
+        amount
+    }
+
+    /// Initial admin only: hand OPUS mint authority to `new_admin` (a
+    /// replacement collective, a multisig). This cannot be undone from here,
+    /// and afterwards deploy_ipfs_token deploys tokens without a reward.
+    pub fn set_opus_admin(e: Env, caller: Address, new_admin: Address) -> bool {
+        CollectiveContract::require_admin_auth(e.clone(), caller.clone());
+        let admin_list: Vec<Address> = e.storage().persistent().get(&Datakey::AdminList).unwrap();
+        if admin_list.get(0).unwrap() != caller {
+            panic!("unauthorized: initial admin only");
+        }
+        if new_admin == e.current_contract_address() {
+            panic!("already the opus admin");
+        }
+
+        let opus_address: Address = e.storage().instance().get(&OPUS).expect("network not initialized");
+        token::StellarAssetClient::new(&e, &opus_address).set_admin(&new_admin);
+        e.storage().instance().set(&OPUS_MOVED, &true);
+
+        let event = AdminEvent {
+            admin: new_admin,
+        };
+        e.events().publish((symbol_short!("OPUS"), symbol_short!("admin")), event);
+
+        true
+    }
+
+    /// False once set_opus_admin has moved mint authority away.
+    pub fn is_opus_admin(e: Env) -> bool {
+        Self::is_launched(e.clone()) && !e.storage().instance().has(&OPUS_MOVED)
     }
 
     pub fn is_launched(e: Env) -> bool {
