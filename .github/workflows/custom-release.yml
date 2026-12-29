@@ -18,6 +18,8 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: full
   STELLAR_CLI_VERSION: 23.4.0
+  # Toolchain the contracts are built with (see "Set up Rust toolchain")
+  CONTRACT_RUST_VERSION: 1.88.0
   TAG_NAME: ${{ github.ref_name }}
   # Default values that will be set in a setup step
   IS_FAST_RELEASE: "false"
@@ -152,9 +154,14 @@ jobs:
           
       - name: Set up Rust toolchain
         run: |
-          rustup toolchain install stable
-          rustup default stable
-          rustup target add wasm32v1-none
+          # Contracts are built with a pinned toolchain: the locked ethnum
+          # dependency does not build on current stable. The override is
+          # needed because the "Setup Rust" step above sets one for stable.
+          rustup toolchain install ${{ env.CONTRACT_RUST_VERSION }}
+          rustup default ${{ env.CONTRACT_RUST_VERSION }}
+          rustup override set ${{ env.CONTRACT_RUST_VERSION }}
+          rustup target add wasm32v1-none --toolchain ${{ env.CONTRACT_RUST_VERSION }}
+          rustup show active-toolchain
           rustup target list --installed
           
       - name: Create wasm directory
