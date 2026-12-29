@@ -77,7 +77,14 @@ pub enum Datakey {
     AdminList,
     /// (publisher account, ipfs hash): that this member published this hash
     Published(Address, String),
+    /// When this member was last paid the OPUS reward (ledger timestamp)
+    LastReward(Address),
 }
+
+/// A member earns the OPUS reward for deploy_ipfs_token at most once in
+/// this many seconds. Further tokens in the period deploy as usual and earn
+/// nothing.
+pub const REWARD_PERIOD_SECS: u64 = 24 * 60 * 60;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -353,6 +360,19 @@ impl CollectiveContract {
 
         let contract_id = Self::deploy_contract(e.clone(), caller.clone(), wasm_hash.clone(), salt.clone(), constructor_args.clone());
 
+        // The reward is paid at most once per member per REWARD_PERIOD_SECS.
+        // Paid on every call it could be farmed: each call costs mint_fee and
+        // minted a full reward, with nothing limiting how often. The token is
+        // deployed and its address returned either way.
+        let reward_key = Datakey::LastReward(caller.clone());
+        let last_reward: Option<u64> = e.storage().persistent().get(&reward_key);
+        if let Some(last) = last_reward {
+            if published < last.saturating_add(REWARD_PERIOD_SECS) {
+                return contract_id;
+            }
+        }
+        e.storage().persistent().set(&reward_key, &published);
+
         // Mint opus reward with split between publisher and collective treasury
         let opus_address: Address = e.storage().instance().get(&OPUS).unwrap();
         let opus_client = StellarAssetClient::new(&e, &opus_address);
@@ -374,6 +394,16 @@ impl CollectiveContract {
         }
 
         contract_id
+    }
+
+    /// Ledger timestamp from which `member`'s next deploy_ipfs_token earns
+    /// the OPUS reward. 0 if it has never been paid one (so: now).
+    pub fn next_reward_at(e: Env, member: Address) -> u64 {
+        let last: Option<u64> = e.storage().persistent().get(&Datakey::LastReward(member));
+        match last {
+            Some(t) => t.saturating_add(REWARD_PERIOD_SECS),
+            None => 0,
+        }
     }
 
     /// Publish a file. Members only. `publisher` is free text supplied by

@@ -7,8 +7,10 @@
 //!
 //! All of these run against the natively registered contract.
 
+extern crate std;
+
 use crate::{CollectiveContract, CollectiveContractClient, PublishEncryptedEvent, PublishFileEvent};
-use soroban_sdk::testutils::{Address as _, Events};
+use soroban_sdk::testutils::{Address as _, Events, Ledger};
 use soroban_sdk::{token, Address, Env, String, TryFromVal};
 
 const JOIN_FEE: u32 = 10;
@@ -117,7 +119,8 @@ fn m6_accepts_cid_v0_and_v1() {
     let author = member(&s);
     assert!(try_deploy(&s, &author, CID_V0).is_some());
     assert!(try_deploy(&s, &author, CID_V1).is_some());
-    assert_eq!(s.opus.balance(&author), 2 * PUBLISHER_REWARD);
+    // both deploy; the reward is paid once per period (see the farming tests)
+    assert_eq!(s.opus.balance(&author), PUBLISHER_REWARD);
 }
 
 #[test]
@@ -149,6 +152,65 @@ fn m6_rejects_strings_that_are_not_cids() {
     // nothing was paid and nothing was earned
     assert_eq!(s.opus.balance(&farmer), 0);
     assert_eq!(s.pay.balance(&farmer), paid_before);
+}
+
+/// Distinct well-formed CIDv1 strings: the last characters vary.
+fn cid_n(n: u32) -> std::string::String {
+    let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
+    let a = alphabet[(n % 32) as usize] as char;
+    let b = alphabet[((n / 32) % 32) as usize] as char;
+    std::format!("bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fb{}{}i", a, b)
+}
+
+#[test]
+fn m6_reward_cannot_be_farmed_with_many_tokens() {
+    let s = setup();
+    let farmer = member(&s);
+    let treasury_before = s.opus.balance(&s.collective.address);
+
+    // fifty real-looking CIDs in one period: fifty tokens, one reward
+    for i in 0..50 {
+        assert!(try_deploy(&s, &farmer, &cid_n(i)).is_some(), "deploy {} failed", i);
+    }
+    assert_eq!(s.opus.balance(&farmer), PUBLISHER_REWARD);
+    assert_eq!(
+        s.opus.balance(&s.collective.address) - treasury_before,
+        OPUS_REWARD as i128 - PUBLISHER_REWARD
+    );
+    // the mint fee was still charged every time
+    assert_eq!(s.pay.balance(&farmer), 1_000 - JOIN_FEE as i128 - 50 * MINT_FEE as i128);
+}
+
+#[test]
+fn m6_reward_is_paid_again_after_the_period() {
+    let s = setup();
+    let author = member(&s);
+    assert_eq!(s.collective.next_reward_at(&author), 0);
+
+    s.env.ledger().with_mut(|li| li.timestamp = 1_000_000);
+    assert!(try_deploy(&s, &author, &cid_n(0)).is_some());
+    assert_eq!(s.opus.balance(&author), PUBLISHER_REWARD);
+    assert_eq!(s.collective.next_reward_at(&author), 1_000_000 + crate::REWARD_PERIOD_SECS);
+
+    // one second short of the period: token yes, reward no
+    s.env.ledger().with_mut(|li| li.timestamp = 1_000_000 + crate::REWARD_PERIOD_SECS - 1);
+    assert!(try_deploy(&s, &author, &cid_n(1)).is_some());
+    assert_eq!(s.opus.balance(&author), PUBLISHER_REWARD);
+
+    s.env.ledger().with_mut(|li| li.timestamp = 1_000_000 + crate::REWARD_PERIOD_SECS);
+    assert!(try_deploy(&s, &author, &cid_n(2)).is_some());
+    assert_eq!(s.opus.balance(&author), 2 * PUBLISHER_REWARD);
+}
+
+#[test]
+fn m6_one_members_reward_does_not_use_up_anothers() {
+    let s = setup();
+    let a = member(&s);
+    let b = member(&s);
+    assert!(try_deploy(&s, &a, CID_V0).is_some());
+    assert!(try_deploy(&s, &b, CID_V0).is_some());
+    assert_eq!(s.opus.balance(&a), PUBLISHER_REWARD);
+    assert_eq!(s.opus.balance(&b), PUBLISHER_REWARD);
 }
 
 // ---------------------------------------------------------------------------
