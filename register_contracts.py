@@ -40,6 +40,10 @@ def invoke(registry_id, source, call, send=True):
     return result.stdout.strip()
 
 
+def registry_id_from_file(deployments, args):
+    return args.registry_id or deployments.get(REGISTRY, {}).get("contract_id")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Record deployed contract IDs in hvym_registry")
     parser.add_argument("--deployer-acct", required=True, help="Stellar CLI identity that is a registry admin")
@@ -47,12 +51,26 @@ def main():
     parser.add_argument("--registry-id", default=None, help="Registry contract ID (default: hvym_registry in the deployments file)")
     parser.add_argument("--skip", action="append", default=[], metavar="CONTRACT",
                         help="Contract left out of the launch: not registered, and removed if registered (repeatable)")
+    parser.add_argument("--testnet-entries", action="store_true",
+                        help="With --network public: record the TESTNET contract IDs (from deployments.testnet.json) "
+                             "in the mainnet registry, which holds both networks' entries")
     parser.add_argument("--dry-run", action="store_true", help="Print what would be sent; send nothing")
     args = parser.parse_args()
 
     dc.resolve_network(args.network)
     deployments = dc.load_deployments()
     kind = "Testnet" if dc.NETWORK == "testnet" else "Mainnet"
+    if args.testnet_entries:
+        if dc.NETWORK != "public":
+            parser.error("--testnet-entries goes with --network public")
+        if not registry_id_from_file(deployments, args):
+            sys.exit("No registry ID")
+        import json
+        registry_holder = deployments
+        with open(dc.PROJECT_ROOT / "deployments.testnet.json") as f:
+            deployments = json.load(f)
+        deployments[REGISTRY] = registry_holder.get(REGISTRY, {})
+        kind = "Testnet"
     # the CLI takes an enum argument as JSON: "Mainnet" with its quotes
     kind_arg = '"' + kind + '"'
     registry_id = args.registry_id or deployments.get(REGISTRY, {}).get("contract_id")
