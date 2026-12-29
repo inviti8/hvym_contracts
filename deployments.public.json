@@ -1,47 +1,47 @@
 {
   "network": "public",
-  "timestamp": 1779318983,
+  "timestamp": 1798539568,
   "cli_version": "23.0.1",
   "release": "alpha",
   "version": "1.3.0",
   "note": "Contract IDs can be verified against the on-chain hvym_registry at CA6KQ5GYGI33VZB5IGWW7XXLLHR2MPEBWVDREU4P5ZGCSKRGHXBCRKXV. hvym_pin_service_factory is not deployed as an instance for this release (WASM uploaded, no factory contract).",
   "pintheon_ipfs_token": {
     "contract_dir": "pintheon-ipfs-deployer/pintheon-ipfs-token",
-    "wasm_hash": "416704f4bce9a1a69d10b468deb0ed98944a6d21a5341663636b085df773c8a6",
+    "wasm_hash": "c71917158d0995185faf1faf1eef8cc530f93aca18efae5d44957217117e0654",
     "network": "public",
     "deployer": "lepus-luminary-1",
-    "timestamp": 1776920982
+    "timestamp": 1798539514
   },
   "pintheon_node_token": {
     "contract_dir": "pintheon-node-deployer/pintheon-node-token",
-    "wasm_hash": "3dad79585c6bef820984c18c7465454a2e1113a686e787a0b6ed1b562fb1e20e",
+    "wasm_hash": "5d53c2fcd85dc438c2efcecbaf09f1c77c214e270da139ef1b7122bbfae38f1d",
     "network": "public",
     "deployer": "lepus-luminary-1",
-    "timestamp": 1776920982
+    "timestamp": 1798539519
   },
   "opus_token": {
     "contract_dir": "opus_token",
-    "wasm_hash": "1e65df19aab602c415909ef6ab3043ffd349c21c35b97aafb3946c471d61cd39",
-    "contract_id": "CAXX7JEGO2P2X6KMXCII2ISCA24L7KHU6O3O66BXRMDAJ5Y5T7GSZEK6",
+    "wasm_hash": "802826e2512efc4f9efccb970bae076a32908f85d683651b8991f2f6aac7f548",
+    "contract_id": "CCW6FYQLTRWHJDIM2CFP45SN3U7KCE2EM3YCF3WYNAKHDHJUNWQM5A5J",
     "network": "public",
     "deployer": "lepus-luminary-1",
-    "timestamp": 1776920982
+    "timestamp": 1798539523
   },
   "hvym_collective": {
     "contract_dir": "hvym-collective",
-    "wasm_hash": "42549904d3f537404746b43460a560820f80acfdabb433e33cc63bdf8238ed4b",
-    "contract_id": "CBZPNQJUPE5E4BOHA7PYVH44B4RWEQQW4QU4BL6LHQOWZYAU5ZRNWJYL",
+    "wasm_hash": "480395ca2ecdc04a9441083b300e7433e71a0f6e2ea18d9339b9cbd6988c95f9",
+    "contract_id": "CA5JPWSM33MDUE55UOXG3AF3REN476OQP3SNPARR3G4QPVH27KVB4LHK",
     "network": "public",
     "deployer": "lepus-luminary-1",
-    "timestamp": 1776920982
+    "timestamp": 1798539534
   },
   "hvym_roster": {
     "contract_dir": "hvym-roster",
-    "wasm_hash": "3f88b09753a43291da62799db81a051fda10ce97e7a091ad8ace4da17c62c284",
-    "contract_id": "CBUS33CAIMTV7T4M4G3FTH35QBAY6VWY3K4IZTYTRPD45ZDSQMSIZ2AB",
+    "wasm_hash": "1458a0f84763017c6aa361726a51d408263e056dac8688c243464f6ca3add898",
+    "contract_id": "CAPEUAD4UT3WM74RNTR23UI3PCT2D3TKVUAHJ4264LCLEIVQDTPWWAG6",
     "network": "public",
     "deployer": "lepus-luminary-1",
-    "timestamp": 1776920982
+    "timestamp": 1798539545
   },
   "hvym_pin_service": {
     "contract_dir": "hvym-pin-service",
@@ -53,11 +53,11 @@
   },
   "hvym_registry": {
     "contract_dir": "hvym-registry",
-    "wasm_hash": "39be8e7d49cd82d0fa79a07a05fd268c97631d0360382bb8fe6732d75513dad1",
-    "contract_id": "CA6KQ5GYGI33VZB5IGWW7XXLLHR2MPEBWVDREU4P5ZGCSKRGHXBCRKXV",
+    "wasm_hash": "28cdc7a353687799a5e6f16d42dc231b34df31c4cb23260e0b1024442ec1c88c",
+    "contract_id": "CABA6PSIFRW6AANXRLMMGDXRYQPAX3KDFJ7AK5ZLOE7W3KJF5ZZRVTUD",
     "network": "public",
     "deployer": "lepus-luminary-1",
-    "timestamp": 1776920982
+    "timestamp": 1798539554
   },
   "hvym_pin_service_factory": {
     "contract_dir": "hvym-pin-service-factory",
@@ -68,10 +68,10 @@
   },
   "hvym_cert_registry": {
     "contract_dir": "hvym-cert-registry",
-    "wasm_hash": "a85d4e7e67757d36c7d50c180a88f07a29c7f87d6f7288c398d5734ece40d09e",
+    "wasm_hash": "4615b16249f6179225ca9d50c9f0ee7870e33d0434ad39f16c66a6c4c6fa7a29",
     "network": "public",
-    "deployer": "mainnet-deployer",
-    "timestamp": 1779318978,
-    "contract_id": "CAKBTT765YCBZDPU7RNPGC4C4TSXIRFHQCEBNPEQZNMJCLXAB3K6VE2G"
+    "deployer": "lepus-luminary-1",
+    "timestamp": 1798539564,
+    "contract_id": "CAFDJQZPO3ADLP2JHXGRMG4UCZYNDYXPEN4IDUKSVGVQJJB5SSP2TSPQ"
   }
 }
