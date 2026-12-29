@@ -445,3 +445,60 @@ fn test_full_registry_workflow() {
     assert!(!client.has_contract_id(&node, &Network::Testnet));
     assert_eq!(client.get_all_contracts(&Network::Testnet).len(), 6);
 }
+
+// ── L-3: storage lifetime is extended ───────────────────────────────────────
+
+mod l3_ttl {
+    use super::*;
+    use crate::{DataKey, TTL_BUMP, TTL_THRESHOLD};
+    use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+    use soroban_sdk::testutils::Ledger as _;
+
+    fn ttl_of(env: &Env, contract: &Address, key: &DataKey) -> u32 {
+        env.as_contract(contract, || env.storage().persistent().get_ttl(key))
+    }
+
+    #[test]
+    fn l3_registry_entries_can_be_kept_alive_by_anyone() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let (client, admin) = setup(&env);
+        let id = client.address.clone();
+
+        let name = String::from_str(&env, "hvym_collective");
+        let other = String::from_str(&env, "opus_token");
+        client.set_contract_id(&admin, &name, &Network::Mainnet, &Address::generate(&env));
+        client.set_contract_id(&admin, &other, &Network::Testnet, &Address::generate(&env));
+
+        let keys = [
+            DataKey::AdminList,
+            DataKey::Registry(Network::Mainnet),
+            DataKey::Registry(Network::Testnet),
+            DataKey::ContractId(name.clone(), Network::Mainnet),
+            DataKey::ContractId(other.clone(), Network::Testnet),
+        ];
+
+        // written entries start with the full lifetime
+        assert_eq!(env.as_contract(&id, || env.storage().instance().get_ttl()), TTL_BUMP);
+        for key in keys.iter() {
+            assert_eq!(ttl_of(&env, &id, key), TTL_BUMP, "{:?}", key);
+        }
+
+        // nodes only read the registry; time passes with no writes
+        env.ledger().with_mut(|li| {
+            li.sequence_number += TTL_BUMP - TTL_THRESHOLD + 100;
+        });
+        for key in keys.iter() {
+            assert!(ttl_of(&env, &id, key) < TTL_THRESHOLD);
+        }
+
+        // no signature needed
+        env.set_auths(&[]);
+        client.extend_ttl();
+
+        assert_eq!(env.as_contract(&id, || env.storage().instance().get_ttl()), TTL_BUMP);
+        for key in keys.iter() {
+            assert_eq!(ttl_of(&env, &id, key), TTL_BUMP, "{:?}", key);
+        }
+    }
+}

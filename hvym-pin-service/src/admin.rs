@@ -3,6 +3,7 @@ use soroban_sdk::{symbol_short, Address, Env, Vec};
 use crate::types::{AdminEvent, DataKey};
 
 pub fn require_admin_auth(e: &Env, caller: &Address) {
+    crate::storage::touch(e);
     if !is_admin(e, caller) {
         panic!("unauthorized: admin access required");
     }
@@ -34,9 +35,7 @@ pub fn add_admin(e: &Env, caller: &Address, new_admin: &Address) -> bool {
     }
 
     admin_list.push_back(new_admin.clone());
-    e.storage()
-        .persistent()
-        .set(&DataKey::AdminList, &admin_list);
+    crate::storage::pset(e, &DataKey::AdminList, &admin_list);
 
     let event = AdminEvent {
         admin: new_admin.clone(),
@@ -75,9 +74,7 @@ pub fn remove_admin(e: &Env, caller: &Address, admin_to_remove: &Address) -> boo
         panic!("admin not found");
     }
 
-    e.storage()
-        .persistent()
-        .set(&DataKey::AdminList, &new_admin_list);
+    crate::storage::pset(e, &DataKey::AdminList, &new_admin_list);
 
     let event = AdminEvent {
         admin: admin_to_remove.clone(),

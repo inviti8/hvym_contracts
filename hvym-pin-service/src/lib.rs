@@ -69,18 +69,10 @@ impl PinServiceContract {
         let mut admin_list = Vec::new(&e);
         admin_list.push_back(admin_addr.clone());
 
-        e.storage()
-            .persistent()
-            .set(&DataKey::Admin, &admin_addr);
-        e.storage()
-            .persistent()
-            .set(&DataKey::AdminList, &admin_list);
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinnerCount, &0_u32);
+        storage::pset(&e, &DataKey::Admin, &admin_addr);
+        storage::pset(&e, &DataKey::AdminList, &admin_list);
+        storage::pset(&e, &DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinnerCount, &0_u32);
     }
 
     // =========================================================================
@@ -96,6 +88,7 @@ impl PinServiceContract {
         offer_price: u32,
         pin_qty: u32,
     ) -> u32 {
+        storage::touch(&e);
         caller.require_auth();
 
         let mut config: PinService = e
@@ -172,14 +165,10 @@ impl PinServiceContract {
             claims: Vec::new(&e),
         };
 
-        e.storage()
-            .persistent()
-            .set(&DataKey::Slot(slot_id), &slot);
+        storage::pset(&e, &DataKey::Slot(slot_id), &slot);
 
         // Save updated config
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
 
         // Emit PIN event
         let event = PinEvent {
@@ -198,6 +187,7 @@ impl PinServiceContract {
     }
 
     pub fn collect_pin(e: Env, caller: Address, slot_id: u32) -> u32 {
+        storage::touch(&e);
         caller.require_auth();
 
         let config: PinService = e
@@ -263,9 +253,7 @@ impl PinServiceContract {
 
         // Update pinner stats
         pinner.pins_completed += 1;
-        e.storage()
-            .persistent()
-            .set(&DataKey::Pinner(caller.clone()), &pinner);
+        storage::pset(&e, &DataKey::Pinner(caller.clone()), &pinner);
 
         let cid_hash = slot.cid_hash.clone();
         let pins_remaining = slot.pins_remaining;
@@ -293,15 +281,14 @@ impl PinServiceContract {
             e.events()
                 .publish((symbol_short!("UNPIN"), symbol_short!("request")), unpin_event);
         } else {
-            e.storage()
-                .persistent()
-                .set(&DataKey::Slot(slot_id), &slot);
+            storage::pset(&e, &DataKey::Slot(slot_id), &slot);
         }
 
         amount
     }
 
     pub fn cancel_pin(e: Env, caller: Address, slot_id: u32) -> u32 {
+        storage::touch(&e);
         caller.require_auth();
 
         let config: PinService = e
@@ -352,6 +339,7 @@ impl PinServiceContract {
     }
 
     pub fn clear_expired_slot(e: Env, slot_id: u32) -> bool {
+        storage::touch(&e);
         let config: PinService = e
             .storage()
             .persistent()
@@ -438,6 +426,7 @@ impl PinServiceContract {
     /// Pay out escrow that could not be refunded when the caller's slot was
     /// freed. Returns the amount paid.
     pub fn claim_refund(e: Env, caller: Address) -> i128 {
+        storage::touch(&e);
         caller.require_auth();
 
         let key = DataKey::Refund(caller.clone());
@@ -475,6 +464,22 @@ impl PinServiceContract {
             .persistent()
             .get(&DataKey::Refund(address))
             .unwrap_or(0)
+    }
+
+    // =========================================================================
+    // Storage lifetime
+    // =========================================================================
+
+    /// Anyone may call this to keep the service alive: extends the lifetime
+    /// of the contract instance, its configuration, admin list and slots.
+    pub fn extend_ttl(e: Env) {
+        storage::touch_all(&e);
+    }
+
+    /// Anyone may call this to extend the lifetime of what is recorded for
+    /// an address: its pinner record, reports against it, an owed refund.
+    pub fn extend_account_ttl(e: Env, address: Address) {
+        storage::bump_account(&e, &address);
     }
 
     // =========================================================================
@@ -661,9 +666,7 @@ impl PinServiceContract {
         );
 
         config.fees_collected = 0;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
 
         amount
     }
@@ -677,9 +680,7 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         config.pin_fee = new_fee;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         true
     }
 
@@ -691,9 +692,7 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         config.join_fee = new_fee;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         true
     }
 
@@ -706,9 +705,7 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         config.min_pin_qty = new_min;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         true
     }
 
@@ -721,9 +718,7 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         config.min_offer_price = new_min;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         true
     }
 
@@ -733,9 +728,7 @@ impl PinServiceContract {
         if new_max == 0 || new_max > NUM_SLOTS {
             panic!("max_publisher_slots must be between 1 and 10");
         }
-        e.storage()
-            .persistent()
-            .set(&DataKey::PublisherSlotCap, &new_max);
+        storage::pset(&e, &DataKey::PublisherSlotCap, &new_max);
         true
     }
 
@@ -748,9 +741,7 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         config.max_cycles = new_max;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         true
     }
 
@@ -763,9 +754,7 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         config.flag_threshold = new_threshold;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         true
     }
 
@@ -778,13 +767,12 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         config.pinner_stake = new_stake;
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         true
     }
 
     pub fn fund_contract(e: Env, caller: Address, fund_amount: u32) -> i128 {
+        storage::touch(&e);
         caller.require_auth();
 
         let config: PinService = e
@@ -819,6 +807,7 @@ impl PinServiceContract {
         multiaddr: String,
         min_price: u32,
     ) -> Pinner {
+        storage::touch(&e);
         let mut config: PinService = e
             .storage()
             .persistent()
@@ -830,9 +819,7 @@ impl PinServiceContract {
             pinner::join_as_pinner(&e, &caller, node_id, multiaddr, min_price, &mut config, &token_client);
 
         // Save updated config (fees_collected changed)
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
 
         result
     }
@@ -845,10 +832,12 @@ impl PinServiceContract {
         min_price: Option<u32>,
         active: Option<bool>,
     ) -> Pinner {
+        storage::touch(&e);
         pinner::update_pinner(&e, &caller, node_id, multiaddr, min_price, active)
     }
 
     pub fn leave_as_pinner(e: Env, caller: Address) -> u32 {
+        storage::touch(&e);
         let config: PinService = e
             .storage()
             .persistent()
@@ -887,6 +876,7 @@ impl PinServiceContract {
 
     /// Report a pinner. Flags move no funds; see slash_pinner and clear_flags.
     pub fn flag_pinner(e: Env, caller: Address, pinner_addr: Address) -> u32 {
+        storage::touch(&e);
         let config: PinService = e
             .storage()
             .persistent()
@@ -904,9 +894,7 @@ impl PinServiceContract {
             .get(&DataKey::PinService)
             .unwrap();
         let amount = pinner::slash_pinner(&e, &admin_addr, &pinner_addr, &mut config);
-        e.storage()
-            .persistent()
-            .set(&DataKey::PinService, &config);
+        storage::pset(&e, &DataKey::PinService, &config);
         amount
     }
 

@@ -11,6 +11,12 @@ const ADMIN: Symbol = symbol_short!("admin");
 const INSTANCES: Symbol = symbol_short!("instancs");
 const DPL_COUNT: Symbol = symbol_short!("dplcount");
 
+const DAY_IN_LEDGERS: u32 = 17_280;
+/// Lifetime an entry is extended to.
+const TTL_BUMP: u32 = 90 * DAY_IN_LEDGERS;
+/// An entry is extended only once its remaining lifetime is below this.
+const TTL_THRESHOLD: u32 = 60 * DAY_IN_LEDGERS;
+
 mod hvym_pin_service {
     soroban_sdk::contractimport!(
         file = "../hvym-pin-service/target/wasm32v1-none/release/hvym_pin_service.optimized.wasm"
@@ -22,8 +28,8 @@ impl PinServiceFactory {
     pub fn __constructor(env: Env, admin: Address) {
         env.storage().instance().set(&ADMIN, &admin);
         let instances: Vec<Address> = Vec::new(&env);
-        env.storage().persistent().set(&INSTANCES, &instances);
-        env.storage().persistent().set(&DPL_COUNT, &0_u32);
+        Self::pset(&env, &INSTANCES, &instances);
+        Self::pset(&env, &DPL_COUNT, &0_u32);
     }
 
     pub fn deploy(
@@ -71,8 +77,8 @@ impl PinServiceFactory {
             .get(&INSTANCES)
             .unwrap_or(Vec::new(&env));
         instances.push_back(deployed_address.clone());
-        env.storage().persistent().set(&INSTANCES, &instances);
-        env.storage().persistent().set(&DPL_COUNT, &(count + 1));
+        Self::pset(&env, &INSTANCES, &instances);
+        Self::pset(&env, &DPL_COUNT, &(count + 1));
 
         deployed_address
     }
@@ -125,6 +131,29 @@ impl PinServiceFactory {
         }
 
         None
+    }
+
+    /// Anyone may call this to keep the factory alive: extends the lifetime
+    /// of the contract instance and of the list of deployed services.
+    pub fn extend_ttl(env: Env) {
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_BUMP);
+        for key in [INSTANCES, DPL_COUNT] {
+            if env.storage().persistent().has(&key) {
+                env.storage()
+                    .persistent()
+                    .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
+            }
+        }
+    }
+
+    /// Persistent set that also extends the entry's (and the instance's)
+    /// lifetime, so the factory does not expire between deployments (L-3).
+    fn pset<V: IntoVal<Env, Val>>(env: &Env, key: &Symbol, value: &V) {
+        env.storage().persistent().set(key, value);
+        env.storage()
+            .persistent()
+            .extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_BUMP);
     }
 
     fn generate_salt(env: &Env, admin: &Address, count: u32) -> BytesN<32> {

@@ -86,12 +86,13 @@ impl RosterContract {
 
         // Store all data
         e.storage().instance().set(&ADMIN, &admin);
-        e.storage().persistent().set(&Datakey::Admin, &admin);
-        e.storage().persistent().set(&Datakey::AdminList, &admin_list);
-        e.storage().persistent().set(&Datakey::Roster, &roster);
+        pset(&e, &Datakey::Admin, &admin);
+        pset(&e, &Datakey::AdminList, &admin_list);
+        pset(&e, &Datakey::Roster, &roster);
     }
 
     pub fn fund_contract(e: Env, caller: Address, fund_amount: u32) -> i128 {
+        touch(&e);
 
         caller.require_auth();
 
@@ -152,9 +153,7 @@ impl RosterContract {
             paid: roster.join_fee,
         };
 
-        e.storage()
-            .persistent()
-            .set(&Datakey::Member(member.clone()), &member_record);
+        pset(&e, &Datakey::Member(member.clone()), &member_record);
 
         // Emit join event
         let event = JoinEvent {
@@ -258,6 +257,7 @@ impl RosterContract {
     /// # Returns
     /// * `bool` - True if the update was successful
     pub fn update_canon(e: Env, caller: Address, member_address: Address, new_canon: String) -> bool {
+        touch(&e);
         // The caller must have signed this call. Without this, anyone could
         // pass a member's (or an admin's) address as the caller.
         caller.require_auth();
@@ -285,9 +285,7 @@ impl RosterContract {
         member.canon = new_canon;
         
         // Save the updated member data
-        e.storage()
-            .persistent()
-            .set(&Datakey::Member(member_address), &member);
+        pset(&e, &Datakey::Member(member_address), &member);
         
         true
     }
@@ -316,7 +314,7 @@ impl RosterContract {
         }
 
         admin_list.push_back(new_admin.clone());
-        e.storage().persistent().set(&Datakey::AdminList, &admin_list);
+        pset(&e, &Datakey::AdminList, &admin_list);
 
         // Emit admin added event
         let event = AdminEvent {
@@ -368,7 +366,7 @@ impl RosterContract {
             panic!("admin not found");
         }
         
-        e.storage().persistent().set(&Datakey::AdminList, &new_admin_list);
+        pset(&e, &Datakey::AdminList, &new_admin_list);
         
         // Emit admin removed event
         e.events().publish((symbol_short!("REMOVE"), symbol_short!("admin")), AdminEvent {
@@ -378,13 +376,61 @@ impl RosterContract {
         true
     }
 
+    /// Anyone may call this to keep the contract alive: extends the lifetime
+    /// of the contract instance, its configuration and its admin list.
+    pub fn extend_ttl(e: Env) {
+        touch(&e);
+    }
+
+    /// Anyone may call this to extend the lifetime of a member's record.
+    pub fn extend_member_ttl(e: Env, member: Address) {
+        bump(&e, &Datakey::Member(member));
+    }
+
     fn require_admin_auth(e: Env, caller: Address) {
+        touch(&e);
         if !Self::is_admin(e.clone(), caller.clone()) {
             panic!("unauthorized: admin access required");
         }
         caller.require_auth();
     }
 
+}
+
+
+// ── Storage lifetime (L-3) ──────────────────────────────────────────────────
+//
+// Persistent entries and the contract instance are archived when their TTL
+// runs out, and a call that needs an archived entry fails until someone pays
+// to restore it. Every write extends what it writes, every state-changing
+// call extends the instance and the entries all calls depend on, and the
+// extend_* functions let anyone (a keeper) do the same for entries that are
+// only ever read.
+
+pub const DAY_IN_LEDGERS: u32 = 17_280;
+/// Lifetime an entry is extended to.
+pub const TTL_BUMP: u32 = 90 * DAY_IN_LEDGERS;
+/// An entry is extended only once its remaining lifetime is below this.
+pub const TTL_THRESHOLD: u32 = 60 * DAY_IN_LEDGERS;
+
+fn bump<K: IntoVal<Env, Val>>(e: &Env, key: &K) {
+    if e.storage().persistent().has(key) {
+        e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+    }
+}
+
+/// Persistent set that also extends the entry's lifetime.
+fn pset<K: IntoVal<Env, Val>, V: IntoVal<Env, Val>>(e: &Env, key: &K, value: &V) {
+    e.storage().persistent().set(key, value);
+    e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+}
+
+/// Extend the instance and the entries every call depends on.
+fn touch(e: &Env) {
+    e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_BUMP);
+    bump(e, &Datakey::Roster);
+    bump(e, &Datakey::AdminList);
+    bump(e, &Datakey::Admin);
 }
 
 /// Validates that an amount is non-negative and within u32 range
@@ -432,7 +478,7 @@ fn storage_p<T: IntoVal<Env, Val>>(env: Env, value: T, kind: Kind, key: Datakey)
         }
 
         Kind::Permanent => {
-            env.storage().persistent().set(&key, &value);
+            pset(&env, &key, &value);
             true
         }
 

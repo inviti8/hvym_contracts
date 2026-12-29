@@ -66,7 +66,7 @@ pub fn refund_escrow(
 
     let key = DataKey::Refund(publisher.clone());
     let owed: i128 = env.storage().persistent().get(&key).unwrap_or(0) + amount as i128;
-    env.storage().persistent().set(&key, &owed);
+    crate::storage::pset(env, &key, &owed);
     env.events().publish(
         (symbol_short!("REFUND"), symbol_short!("owed")),
         RefundOwedEvent {

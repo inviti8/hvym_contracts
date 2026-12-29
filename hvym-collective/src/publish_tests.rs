@@ -309,3 +309,62 @@ fn m7_publish_needs_the_callers_signature() {
         .try_publish_file(&user, &user.to_string(), &st(&s, CID_V0))
         .is_err());
 }
+
+// ---------------------------------------------------------------------------
+// L-3: storage lifetime is extended
+// ---------------------------------------------------------------------------
+
+use crate::{Datakey, TTL_BUMP, TTL_THRESHOLD};
+use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+
+fn ttl_of(s: &Setup, key: &Datakey) -> u32 {
+    s.env
+        .as_contract(&s.collective.address, || s.env.storage().persistent().get_ttl(key))
+}
+
+fn instance_ttl(s: &Setup) -> u32 {
+    s.env
+        .as_contract(&s.collective.address, || s.env.storage().instance().get_ttl())
+}
+
+#[test]
+fn l3_writes_extend_what_they_touch() {
+    let s = setup();
+    let who = member(&s);
+    assert!(try_deploy(&s, &who, CID_V0).is_some());
+
+    assert_eq!(instance_ttl(&s), TTL_BUMP);
+    for key in [
+        Datakey::Collective,
+        Datakey::AdminList,
+        Datakey::Member(who.clone()),
+        Datakey::LastReward(who.clone()),
+    ] {
+        assert_eq!(ttl_of(&s, &key), TTL_BUMP, "{:?}", key);
+    }
+}
+
+#[test]
+fn l3_anyone_can_extend_an_idle_collective() {
+    let s = setup();
+    let who = member(&s);
+
+    s.env.ledger().with_mut(|li| {
+        li.sequence_number += TTL_BUMP - TTL_THRESHOLD + 100;
+    });
+    assert!(ttl_of(&s, &Datakey::Collective) < TTL_THRESHOLD);
+    assert!(ttl_of(&s, &Datakey::Member(who.clone())) < TTL_THRESHOLD);
+
+    // no signature needed
+    s.env.set_auths(&[]);
+    s.collective.extend_ttl();
+    s.collective.extend_member_ttl(&who);
+
+    assert_eq!(instance_ttl(&s), TTL_BUMP);
+    assert_eq!(ttl_of(&s, &Datakey::Collective), TTL_BUMP);
+    assert_eq!(ttl_of(&s, &Datakey::AdminList), TTL_BUMP);
+    assert_eq!(ttl_of(&s, &Datakey::Member(who.clone())), TTL_BUMP);
+
+    // an address that is not a member is not an error
+    s.collective.extend_member_ttl(&Address::generate(&s.env));
+}

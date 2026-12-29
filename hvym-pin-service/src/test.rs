@@ -1792,3 +1792,71 @@ fn l5_updates_reject_unsafe_parameters() {
     client.update_max_cycles(&admin, &crate::types::MAX_MAX_CYCLES);
     assert_eq!(client.flag_threshold(), 2);
 }
+
+// =============================================================================
+// L-3: storage lifetime is extended
+// =============================================================================
+
+use crate::types::{DataKey, TTL_BUMP, TTL_THRESHOLD};
+use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+
+fn ttl_of(env: &Env, contract: &Address, key: &DataKey) -> u32 {
+    env.as_contract(contract, || env.storage().persistent().get_ttl(key))
+}
+
+fn instance_ttl(env: &Env, contract: &Address) -> u32 {
+    env.as_contract(contract, || env.storage().instance().get_ttl())
+}
+
+#[test]
+fn l3_writes_extend_what_they_touch() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let (_, slot_id) = create_test_pin(&env, &client, &pay_token_client, &admin, "QmTtl");
+    let pinner = register_pinner(&env, &client, &pay_token_client, &admin);
+    let id = &client.address;
+
+    assert_eq!(instance_ttl(&env, id), TTL_BUMP);
+    for key in [
+        DataKey::PinService,
+        DataKey::AdminList,
+        DataKey::PinnerCount,
+        DataKey::Slot(slot_id),
+        DataKey::Pinner(pinner.clone()),
+    ] {
+        assert_eq!(ttl_of(&env, id, &key), TTL_BUMP, "{:?}", key);
+    }
+}
+
+#[test]
+fn l3_anyone_can_extend_an_idle_service() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let (_, slot_id) = create_test_pin(&env, &client, &pay_token_client, &admin, "QmTtl");
+    let pinner = register_pinner(&env, &client, &pay_token_client, &admin);
+    let id = &client.address;
+
+    // nothing happens for long enough that everything is below the threshold
+    env.ledger().with_mut(|li| {
+        li.sequence_number += TTL_BUMP - TTL_THRESHOLD + 100;
+    });
+    assert!(ttl_of(&env, id, &DataKey::PinService) < TTL_THRESHOLD);
+    assert!(ttl_of(&env, id, &DataKey::Pinner(pinner.clone())) < TTL_THRESHOLD);
+
+    // no signature needed
+    env.set_auths(&[]);
+    client.extend_ttl();
+    client.extend_account_ttl(&pinner);
+
+    assert_eq!(instance_ttl(&env, id), TTL_BUMP);
+    for key in [
+        DataKey::PinService,
+        DataKey::AdminList,
+        DataKey::PinnerCount,
+        DataKey::Slot(slot_id),
+        DataKey::Pinner(pinner.clone()),
+    ] {
+        assert_eq!(ttl_of(&env, id, &key), TTL_BUMP, "{:?}", key);
+    }
+
+    // an address with nothing recorded is not an error
+    client.extend_account_ttl(&Address::generate(&env));
+}

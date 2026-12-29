@@ -19,11 +19,11 @@ pub const DEFAULT_PUBLISHER_SLOT_CAP: u32 = 2;
 /// base pin_fee. From here on the fee doubles with every further live slot.
 pub const SURCHARGE_FREE_SLOTS: u32 = NUM_SLOTS / 2;
 
-// TTL constants
-pub const INSTANCE_BUMP_AMOUNT: u32 = 7 * DAY_IN_LEDGERS;
-pub const INSTANCE_LIFETIME_THRESHOLD: u32 = INSTANCE_BUMP_AMOUNT - DAY_IN_LEDGERS;
-pub const PERSISTENT_BUMP_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
-pub const PERSISTENT_LIFETIME_THRESHOLD: u32 = PERSISTENT_BUMP_AMOUNT - DAY_IN_LEDGERS;
+// TTL constants (see storage.rs)
+/// Lifetime an entry is extended to.
+pub const TTL_BUMP: u32 = 90 * DAY_IN_LEDGERS;
+/// An entry is extended only once its remaining lifetime is below this.
+pub const TTL_THRESHOLD: u32 = 60 * DAY_IN_LEDGERS;
 
 // Symbol constants
 pub const HVYMPIN: Symbol = symbol_short!("HVYMPIN");

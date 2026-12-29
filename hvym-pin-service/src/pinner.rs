@@ -42,7 +42,7 @@ pub fn join_as_pinner(
         active: true,
     };
 
-    env.storage().persistent().set(&key, &pinner);
+    crate::storage::pset(env, &key, &pinner);
 
     // Increment pinner count
     let count: u32 = env
@@ -50,9 +50,7 @@ pub fn join_as_pinner(
         .persistent()
         .get(&DataKey::PinnerCount)
         .unwrap_or(0);
-    env.storage()
-        .persistent()
-        .set(&DataKey::PinnerCount, &(count + 1));
+    crate::storage::pset(env, &DataKey::PinnerCount, &(count + 1));
 
     // Emit JOIN event
     let event = JoinPinnerEvent {
@@ -100,7 +98,7 @@ pub fn update_pinner(
         pinner.active = a;
     }
 
-    env.storage().persistent().set(&key, &pinner);
+    crate::storage::pset(env, &key, &pinner);
     pinner
 }
 
@@ -151,9 +149,7 @@ pub fn leave_as_pinner(
         .get(&DataKey::PinnerCount)
         .unwrap_or(1);
     if count > 0 {
-        env.storage()
-            .persistent()
-            .set(&DataKey::PinnerCount, &(count - 1));
+        crate::storage::pset(env, &DataKey::PinnerCount, &(count - 1));
     }
 
     // Emit REMOVE event
@@ -203,9 +199,7 @@ pub fn remove_pinner(
         .get(&DataKey::PinnerCount)
         .unwrap_or(1);
     if count > 0 {
-        env.storage()
-            .persistent()
-            .set(&DataKey::PinnerCount, &(count - 1));
+        crate::storage::pset(env, &DataKey::PinnerCount, &(count - 1));
     }
 
     // Emit REMOVE event
@@ -301,7 +295,7 @@ pub fn flag_pinner(
     }
 
     // Store flag record
-    env.storage().persistent().set(&flag_key, &true);
+    crate::storage::pset(env, &flag_key, &true);
 
     // Add caller to flaggers vec
     let flaggers_key = DataKey::Flaggers(pinner_addr.clone());
@@ -311,18 +305,14 @@ pub fn flag_pinner(
         .get(&flaggers_key)
         .unwrap_or_else(|| Vec::new(env));
     flaggers.push_back(caller.clone());
-    env.storage()
-        .persistent()
-        .set(&flaggers_key, &flaggers);
+    crate::storage::pset(env, &flaggers_key, &flaggers);
 
     pinner.flags += 1;
     let flags = pinner.flags;
-    env.storage().persistent().set(&pinner_key, &pinner);
+    crate::storage::pset(env, &pinner_key, &pinner);
 
     if config.flag_threshold > 0 && flags >= config.flag_threshold {
-        env.storage()
-            .persistent()
-            .set(&DataKey::Review(pinner_addr.clone()), &env.ledger().timestamp());
+        crate::storage::pset(env, &DataKey::Review(pinner_addr.clone()), &env.ledger().timestamp());
     }
 
     let event = FlagEvent {
@@ -371,10 +361,8 @@ pub fn slash_pinner(
     pinner.staked = 0;
     pinner.active = false;
     pinner.flags = 0;
-    env.storage().persistent().set(&key, &pinner);
-    env.storage()
-        .persistent()
-        .set(&DataKey::Slashed(pinner_addr.clone()), &true);
+    crate::storage::pset(env, &key, &pinner);
+    crate::storage::pset(env, &DataKey::Slashed(pinner_addr.clone()), &true);
     clear_flag_records(env, pinner_addr);
 
     let event = SlashEvent {
@@ -398,7 +386,7 @@ pub fn clear_flags(env: &Env, admin: &Address, pinner_addr: &Address) -> bool {
     }
     let mut pinner: Pinner = env.storage().persistent().get(&key).unwrap();
     pinner.flags = 0;
-    env.storage().persistent().set(&key, &pinner);
+    crate::storage::pset(env, &key, &pinner);
     clear_flag_records(env, pinner_addr);
     true
 }

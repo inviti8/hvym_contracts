@@ -150,12 +150,13 @@ impl CollectiveContract {
         let mut admin_list = Vec::new(&e);
         admin_list.push_back(admin.clone());
 
-        e.storage().persistent().set(&Datakey::Admin, &admin);
-        e.storage().persistent().set(&Datakey::AdminList, &admin_list);
-        e.storage().persistent().set(&Datakey::Collective, &collective);
+        pset(&e, &Datakey::Admin, &admin);
+        pset(&e, &Datakey::AdminList, &admin_list);
+        pset(&e, &Datakey::Collective, &collective);
     }
 
     pub fn fund_contract(e: Env, caller: Address, fund_amount: u32) -> i128 {
+        touch(&e);
 
         caller.require_auth();
 
@@ -182,6 +183,7 @@ impl CollectiveContract {
     }
 
     pub fn join(e: Env, caller: Address) {
+        touch(&e);
 
         if e.storage().persistent().has(&Datakey::Member(caller.clone())) {
             panic!("already part of collective");
@@ -198,7 +200,7 @@ impl CollectiveContract {
         }
 
         client.transfer(&caller, &e.current_contract_address(), &join_fee);
-        e.storage().persistent().set(&Datakey::Member(caller.clone()), &collective.join_fee);
+        pset(&e, &Datakey::Member(caller.clone()), &collective.join_fee);
 
         // Publish join event
         let event = JoinEvent {
@@ -294,6 +296,7 @@ impl CollectiveContract {
     }
 
     pub fn deploy_node_token(e:Env, caller: Address, name: String, descriptor: String)-> Address{
+        touch(&e);
 
         caller.require_auth();
 
@@ -321,6 +324,7 @@ impl CollectiveContract {
     }
 
     pub fn deploy_ipfs_token(e:Env, caller: Address, name: String, ipfs_hash: String, file_type: String, gateways: String, _ipns_hash: Option<String>)-> Address{
+        touch(&e);
 
         if Self::is_launched(e.clone()) == false {
             panic!("network not up");
@@ -371,7 +375,7 @@ impl CollectiveContract {
                 return contract_id;
             }
         }
-        e.storage().persistent().set(&reward_key, &published);
+        pset(&e, &reward_key, &published);
 
         // Mint opus reward with split between publisher and collective treasury
         let opus_address: Address = e.storage().instance().get(&OPUS).unwrap();
@@ -411,6 +415,7 @@ impl CollectiveContract {
     /// carries `caller`, the account that signed. Readers must key on
     /// `caller` and treat `publisher` only as that caller's claim.
     pub fn publish_file(e: Env, caller: Address, publisher: String, ipfs_hash: String) {
+        touch(&e);
         caller.require_auth();
         Self::require_member_publisher(&e, &caller);
 
@@ -445,6 +450,7 @@ impl CollectiveContract {
     /// `recipient` are not verified; the event also carries `caller`, the
     /// account that signed, and readers must key on that.
     pub fn publish_encrypted_share(e: Env, caller: Address, publisher: String, recipient: String, ipfs_hash: String) {
+        touch(&e);
         caller.require_auth();
         Self::require_member_publisher(&e, &caller);
         let collective: Collective = e.storage().persistent().get(&Datakey::Collective).unwrap();
@@ -579,7 +585,7 @@ impl CollectiveContract {
         }
         
         admin_list.push_back(new_admin.clone());
-        e.storage().persistent().set(&Datakey::AdminList, &admin_list);
+        pset(&e, &Datakey::AdminList, &admin_list);
 
         // Publish add admin event
         let event = AdminEvent {
@@ -636,7 +642,7 @@ impl CollectiveContract {
             panic!("admin not found");
         }
         
-        e.storage().persistent().set(&Datakey::AdminList, &new_admin_list);
+        pset(&e, &Datakey::AdminList, &new_admin_list);
         
         // Publish remove admin event
         let event = AdminEvent {
@@ -645,6 +651,18 @@ impl CollectiveContract {
         e.events().publish((symbol_short!("REMOVE"), symbol_short!("admin")), event);
         
         true
+    }
+
+    /// Anyone may call this to keep the contract alive: extends the lifetime
+    /// of the contract instance, its configuration and its admin list.
+    pub fn extend_ttl(e: Env) {
+        touch(&e);
+    }
+
+    /// Anyone may call this to extend the lifetime of a member's entries.
+    pub fn extend_member_ttl(e: Env, member: Address) {
+        bump(&e, &Datakey::Member(member.clone()));
+        bump(&e, &Datakey::LastReward(member));
     }
 
     /// The caller (already authenticated) must be a member. The publisher
@@ -656,9 +674,11 @@ impl CollectiveContract {
         if !Self::is_member(e.clone(), caller.clone()) {
             panic!("unauthorized: members only");
         }
+        bump(e, &Datakey::Member(caller.clone()));
     }
 
     fn require_admin_auth(e: Env, caller: Address) {
+        touch(&e);
         if !Self::is_admin(e.clone(), caller.clone()) {
             panic!("unauthorized: admin access required");
         }
@@ -675,6 +695,7 @@ impl CollectiveContract {
         if !Self::is_member(e.clone(), caller.clone()) {
             panic!("unauthorized");
         }
+        bump(&e, &Datakey::Member(caller.clone()));
 
         let deployed_address = e
             .deployer()
@@ -683,6 +704,42 @@ impl CollectiveContract {
 
         deployed_address
     }
+}
+
+
+// ── Storage lifetime (L-3) ──────────────────────────────────────────────────
+//
+// Persistent entries and the contract instance are archived when their TTL
+// runs out, and a call that needs an archived entry fails until someone pays
+// to restore it. Every write extends what it writes, every state-changing
+// call extends the instance and the entries all calls depend on, and the
+// extend_* functions let anyone (a keeper) do the same for entries that are
+// only ever read.
+
+pub const DAY_IN_LEDGERS: u32 = 17_280;
+/// Lifetime an entry is extended to.
+pub const TTL_BUMP: u32 = 90 * DAY_IN_LEDGERS;
+/// An entry is extended only once its remaining lifetime is below this.
+pub const TTL_THRESHOLD: u32 = 60 * DAY_IN_LEDGERS;
+
+fn bump<K: IntoVal<Env, Val>>(e: &Env, key: &K) {
+    if e.storage().persistent().has(key) {
+        e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+    }
+}
+
+/// Persistent set that also extends the entry's lifetime.
+fn pset<K: IntoVal<Env, Val>, V: IntoVal<Env, Val>>(e: &Env, key: &K, value: &V) {
+    e.storage().persistent().set(key, value);
+    e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+}
+
+/// Extend the instance and the entries every call depends on.
+fn touch(e: &Env) {
+    e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_BUMP);
+    bump(e, &Datakey::Collective);
+    bump(e, &Datakey::AdminList);
+    bump(e, &Datakey::Admin);
 }
 
 fn hash_string(env: &Env, s: &String) -> BytesN<32> {
@@ -764,7 +821,7 @@ fn storage_p<T: IntoVal<Env, Val>>(env: Env, value: T, kind: Kind, key: Datakey)
         }
 
         Kind::Permanent => {
-            env.storage().persistent().set(&key, &value);
+            pset(&env, &key, &value);
             true
         }
 

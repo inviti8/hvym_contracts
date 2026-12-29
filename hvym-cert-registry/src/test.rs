@@ -1268,3 +1268,68 @@ fn m5_is_trusted_true_for_non_member_key() {
     );
     assert!(client.is_trusted(&app, &fp));
 }
+
+// ── L-3: storage lifetime is extended ───────────────────────────────────────
+
+mod l3_ttl {
+    use super::*;
+    use crate::{DataKey, TTL_BUMP, TTL_THRESHOLD};
+    use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+
+    fn ttl_of(env: &Env, contract: &Address, key: &DataKey) -> u32 {
+        env.as_contract(contract, || env.storage().persistent().get_ttl(key))
+    }
+
+    #[test]
+    fn l3_records_can_be_kept_alive_by_anyone() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let client = setup(&env);
+        let id = client.address.clone();
+
+        let (sk, member_pk) = make_member(&env, 0x33);
+        let app = Address::generate(&env);
+        let args = make_register_args(
+            &env, &sk, app.clone(), member_pk.clone(),
+            AppKind::Pintheon, fingerprint(&env, 0x01), FUTURE_EXP, 7,
+        );
+        client.register_app_ca(
+            &args.app, &args.member_pk, &args.kind, &args.fp, &args.alg,
+            &args.expires_at, &args.nonce, &args.payload, &args.signature,
+        );
+
+        let keys = [
+            DataKey::AppCa(app.clone()),
+            DataKey::AppsByMember(member_pk.clone()),
+            DataKey::AllApps(0),
+            DataKey::AppCount,
+        ];
+        assert_eq!(env.as_contract(&id, || env.storage().instance().get_ttl()), TTL_BUMP);
+        for key in keys.iter() {
+            assert_eq!(ttl_of(&env, &id, key), TTL_BUMP, "{:?}", key);
+        }
+
+        // verifiers only read; time passes with no writes
+        env.ledger().with_mut(|li| {
+            li.sequence_number += TTL_BUMP - TTL_THRESHOLD + 100;
+        });
+        for key in keys.iter() {
+            assert!(ttl_of(&env, &id, key) < TTL_THRESHOLD);
+        }
+
+        // no signature needed
+        env.set_auths(&[]);
+        client.extend_ttl();
+        client.extend_app_ttl(&app);
+        client.extend_page_ttl(&0);
+
+        assert_eq!(env.as_contract(&id, || env.storage().instance().get_ttl()), TTL_BUMP);
+        for key in keys.iter() {
+            assert_eq!(ttl_of(&env, &id, key), TTL_BUMP, "{:?}", key);
+        }
+
+        // unknown app / page past the end are not errors
+        client.extend_app_ttl(&Address::generate(&env));
+        client.extend_page_ttl(&99);
+    }
+}

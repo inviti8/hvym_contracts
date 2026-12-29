@@ -202,3 +202,34 @@ fn test_get_instance_at_out_of_bounds() {
     // Should panic - no instances deployed
     factory_client.get_instance_at(&0);
 }
+
+// L-3: storage lifetime is extended
+
+#[test]
+fn l3_factory_can_be_kept_alive_by_anyone() {
+    use crate::{INSTANCES, TTL_BUMP, TTL_THRESHOLD};
+    use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+    use soroban_sdk::testutils::Ledger as _;
+
+    let env = Env::default();
+    env.mock_all_auths();
+    let (factory_client, _admin, xlm) = setup_factory(&env);
+    let id = factory_client.address.clone();
+    factory_client.deploy(&10, &50, &3, &10, &100, &xlm, &60, &3);
+
+    let ttl = |env: &Env| env.as_contract(&id, || env.storage().persistent().get_ttl(&INSTANCES));
+    let instance_ttl = |env: &Env| env.as_contract(&id, || env.storage().instance().get_ttl());
+    assert_eq!(ttl(&env), TTL_BUMP);
+    assert_eq!(instance_ttl(&env), TTL_BUMP);
+
+    env.ledger().with_mut(|li| {
+        li.sequence_number += TTL_BUMP - TTL_THRESHOLD + 100;
+    });
+    assert!(ttl(&env) < TTL_THRESHOLD);
+
+    // no signature needed
+    env.set_auths(&[]);
+    factory_client.extend_ttl();
+    assert_eq!(ttl(&env), TTL_BUMP);
+    assert_eq!(instance_ttl(&env), TTL_BUMP);
+}

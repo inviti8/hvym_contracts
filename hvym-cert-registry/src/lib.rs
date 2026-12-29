@@ -14,7 +14,8 @@
 //! submitted `auth_payload` before calling `ed25519_verify`.
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, Address, Bytes, BytesN, Env, String, Vec,
+    contract, contractimpl, contracttype, symbol_short, Address, Bytes, BytesN, Env, IntoVal,
+    String, Val, Vec,
 };
 
 mod test;
@@ -136,6 +137,7 @@ impl CertRegistryContract {
         auth_payload: Bytes,
         auth_signature: BytesN<64>,
     ) {
+        touch(&e);
         // 1. App-side auth.
         app_address.require_auth();
 
@@ -185,7 +187,7 @@ impl CertRegistryContract {
             status: CertStatus::Active,
             serial: 1,
         };
-        e.storage().persistent().set(&key, &record);
+        pset(&e, &key, &record);
 
         // 7. Append to indexes.
         //    The global index is paged: only the last, partly filled page is
@@ -203,8 +205,8 @@ impl CertRegistryContract {
             .get(&page_key)
             .unwrap_or_else(|| Vec::new(&e));
         page.push_back(app_address.clone());
-        e.storage().persistent().set(&page_key, &page);
-        e.storage().persistent().set(&DataKey::AppCount, &(count + 1));
+        pset(&e, &page_key, &page);
+        pset(&e, &DataKey::AppCount, &(count + 1));
 
         let by_member_key = DataKey::AppsByMember(member_pubkey.clone());
         let mut by_member: Vec<Address> = e
@@ -213,7 +215,7 @@ impl CertRegistryContract {
             .get(&by_member_key)
             .unwrap_or_else(|| Vec::new(&e));
         by_member.push_back(app_address.clone());
-        e.storage().persistent().set(&by_member_key, &by_member);
+        pset(&e, &by_member_key, &by_member);
 
         // 8. Event.
         let evt = RegisterEvent {
@@ -238,6 +240,7 @@ impl CertRegistryContract {
         auth_payload: Bytes,
         auth_signature: BytesN<64>,
     ) {
+        touch(&e);
         app_address.require_auth();
 
         let key = DataKey::AppCa(app_address.clone());
@@ -268,7 +271,7 @@ impl CertRegistryContract {
         record.expires_at = new_expires_at;
         record.updated_at = now;
         record.serial += 1;
-        e.storage().persistent().set(&key, &record);
+        pset(&e, &key, &record);
 
         let evt = RotateEvent {
             app_address,
@@ -283,6 +286,7 @@ impl CertRegistryContract {
     // ── revoke_by_app ───────────────────────────────────────────────────
 
     pub fn revoke_by_app(e: Env, app_address: Address) {
+        touch(&e);
         app_address.require_auth();
 
         let key = DataKey::AppCa(app_address.clone());
@@ -298,7 +302,7 @@ impl CertRegistryContract {
 
         record.status = CertStatus::Revoked;
         record.updated_at = e.ledger().timestamp();
-        e.storage().persistent().set(&key, &record);
+        pset(&e, &key, &record);
 
         let evt = RevokeEvent {
             app_address,
@@ -317,6 +321,7 @@ impl CertRegistryContract {
         auth_payload: Bytes,
         auth_signature: BytesN<64>,
     ) {
+        touch(&e);
         let key = DataKey::AppCa(app_address.clone());
         let mut record: AppCaRecord = e
             .storage()
@@ -337,7 +342,7 @@ impl CertRegistryContract {
 
         record.status = CertStatus::Revoked;
         record.updated_at = e.ledger().timestamp();
-        e.storage().persistent().set(&key, &record);
+        pset(&e, &key, &record);
 
         let evt = RevokeEvent {
             app_address,
@@ -345,6 +350,31 @@ impl CertRegistryContract {
         };
         e.events()
             .publish((symbol_short!("REVOKE"), symbol_short!("appca")), evt);
+    }
+
+    // ── Storage lifetime ────────────────────────────────────────────────
+    //
+    // Verifiers only read this contract, and reads cannot extend anything,
+    // so these are open to anyone (a keeper, or the app itself).
+
+    /// Extends the lifetime of the contract instance and the app counter.
+    pub fn extend_ttl(e: Env) {
+        touch(&e);
+    }
+
+    /// Extends the lifetime of an app's record and of the list of apps
+    /// registered under the same member key.
+    pub fn extend_app_ttl(e: Env, app_address: Address) {
+        let key = DataKey::AppCa(app_address);
+        if let Some(rec) = e.storage().persistent().get::<_, AppCaRecord>(&key) {
+            bump(&e, &key);
+            bump(&e, &DataKey::AppsByMember(rec.member_pubkey));
+        }
+    }
+
+    /// Extends the lifetime of one page of the global app index.
+    pub fn extend_page_ttl(e: Env, page: u32) {
+        bump(&e, &DataKey::AllApps(page));
     }
 
     // ── Views ───────────────────────────────────────────────────────────
@@ -448,6 +478,39 @@ impl CertRegistryContract {
     pub fn app_page_count(e: Env) -> u32 {
         Self::app_count(e).div_ceil(APPS_PAGE_SIZE)
     }
+}
+
+// ── Storage lifetime (L-3) ──────────────────────────────────────────────────
+//
+// Persistent entries and the contract instance are archived when their TTL
+// runs out, and a call that needs an archived entry fails until someone pays
+// to restore it. Every write extends what it writes, every state-changing
+// call extends the instance and the entries all calls depend on, and the
+// extend_* functions let anyone (a keeper) do the same for entries that are
+// only ever read.
+
+pub const DAY_IN_LEDGERS: u32 = 17_280;
+/// Lifetime an entry is extended to.
+pub const TTL_BUMP: u32 = 90 * DAY_IN_LEDGERS;
+/// An entry is extended only once its remaining lifetime is below this.
+pub const TTL_THRESHOLD: u32 = 60 * DAY_IN_LEDGERS;
+
+fn bump<K: IntoVal<Env, Val>>(e: &Env, key: &K) {
+    if e.storage().persistent().has(key) {
+        e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+    }
+}
+
+/// Persistent set that also extends the entry's lifetime.
+fn pset<K: IntoVal<Env, Val>, V: IntoVal<Env, Val>>(e: &Env, key: &K, value: &V) {
+    e.storage().persistent().set(key, value);
+    e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+}
+
+/// Extend the instance and the entries every call depends on.
+fn touch(e: &Env) {
+    e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_BUMP);
+    bump(e, &DataKey::AppCount);
 }
 
 // ── Canonical payload encoding ──────────────────────────────────────────────

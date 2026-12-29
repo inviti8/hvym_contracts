@@ -1,7 +1,7 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, Address, Env, String, Vec,
+    contract, contractimpl, contracttype, symbol_short, Address, Env, IntoVal, String, Val, Vec,
 };
 
 mod test;
@@ -59,10 +59,8 @@ impl RegistryContract {
         let mut admin_list = Vec::new(&e);
         admin_list.push_back(admin.clone());
 
-        e.storage().persistent().set(&DataKey::Admin, &admin);
-        e.storage()
-            .persistent()
-            .set(&DataKey::AdminList, &admin_list);
+        pset(&e, &DataKey::Admin, &admin);
+        pset(&e, &DataKey::AdminList, &admin_list);
     }
 
     // ── Registry operations ─────────────────────────────────────────────
@@ -79,7 +77,7 @@ impl RegistryContract {
 
         let key = DataKey::ContractId(name.clone(), network.clone());
         let is_new = !e.storage().persistent().has(&key);
-        e.storage().persistent().set(&key, &contract_id);
+        pset(&e, &key, &contract_id);
 
         // Track name in the registry list if new
         if is_new {
@@ -90,7 +88,7 @@ impl RegistryContract {
                 .get(&reg_key)
                 .unwrap_or_else(|| Vec::new(&e));
             names.push_back(name.clone());
-            e.storage().persistent().set(&reg_key, &names);
+            pset(&e, &reg_key, &names);
         }
 
         e.events().publish(
@@ -131,7 +129,7 @@ impl RegistryContract {
                     updated.push_back(n);
                 }
             }
-            e.storage().persistent().set(&reg_key, &updated);
+            pset(&e, &reg_key, &updated);
         }
 
         e.events().publish(
@@ -187,9 +185,7 @@ impl RegistryContract {
             panic!("already an admin");
         }
         admin_list.push_back(new_admin.clone());
-        e.storage()
-            .persistent()
-            .set(&DataKey::AdminList, &admin_list);
+        pset(&e, &DataKey::AdminList, &admin_list);
 
         e.events().publish(
             (symbol_short!("ADD"), symbol_short!("admin")),
@@ -222,7 +218,7 @@ impl RegistryContract {
         if !found {
             panic!("address is not an admin");
         }
-        e.storage().persistent().set(&DataKey::AdminList, &updated);
+        pset(&e, &DataKey::AdminList, &updated);
 
         e.events().publish(
             (symbol_short!("REMOVE"), symbol_short!("admin")),
@@ -242,12 +238,69 @@ impl RegistryContract {
             .unwrap_or_else(|| Vec::new(&e))
     }
 
+    // ── Storage lifetime ────────────────────────────────────────────────
+
+    /// Anyone may call this to keep the registry readable: extends the
+    /// lifetime of the contract instance, the admin list and every
+    /// registered contract ID on both networks. Nodes only ever read the
+    /// registry, so nothing else would extend these entries.
+    pub fn extend_ttl(e: Env) {
+        touch(&e);
+        for network in [Network::Testnet, Network::Mainnet] {
+            let reg_key = DataKey::Registry(network.clone());
+            let names: Vec<String> = e
+                .storage()
+                .persistent()
+                .get(&reg_key)
+                .unwrap_or_else(|| Vec::new(&e));
+            bump(&e, &reg_key);
+            for name in names.iter() {
+                bump(&e, &DataKey::ContractId(name, network.clone()));
+            }
+        }
+    }
+
     // ── Internal ────────────────────────────────────────────────────────
 
     fn require_admin_auth(e: Env, caller: Address) {
+        touch(&e);
         if !Self::is_admin(e, caller.clone()) {
             panic!("unauthorized: admin access required");
         }
         caller.require_auth();
     }
+}
+
+// ── Storage lifetime (L-3) ──────────────────────────────────────────────────
+//
+// Persistent entries and the contract instance are archived when their TTL
+// runs out, and a call that needs an archived entry fails until someone pays
+// to restore it. Every write extends what it writes, every state-changing
+// call extends the instance and the entries all calls depend on, and the
+// extend_* functions let anyone (a keeper) do the same for entries that are
+// only ever read.
+
+pub const DAY_IN_LEDGERS: u32 = 17_280;
+/// Lifetime an entry is extended to.
+pub const TTL_BUMP: u32 = 90 * DAY_IN_LEDGERS;
+/// An entry is extended only once its remaining lifetime is below this.
+pub const TTL_THRESHOLD: u32 = 60 * DAY_IN_LEDGERS;
+
+fn bump<K: IntoVal<Env, Val>>(e: &Env, key: &K) {
+    if e.storage().persistent().has(key) {
+        e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+    }
+}
+
+/// Persistent set that also extends the entry's lifetime.
+fn pset<K: IntoVal<Env, Val>, V: IntoVal<Env, Val>>(e: &Env, key: &K, value: &V) {
+    e.storage().persistent().set(key, value);
+    e.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_BUMP);
+}
+
+/// Extend the instance and the entries every call depends on.
+fn touch(e: &Env) {
+    e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_BUMP);
+    bump(e, &DataKey::AdminList);
+    bump(e, &DataKey::Admin);
 }

@@ -860,3 +860,70 @@ fn test_update_canon_needs_the_callers_signature() {
     assert!(roster.try_update_canon(&admin, &user, &forged).is_err());
     assert_eq!(roster.get_canon(&user), Some(String::from_val(&env, &"alice_canon")));
 }
+
+// L-3: storage lifetime is extended
+
+mod l3_ttl {
+    use super::*;
+    use crate::{Datakey, TTL_BUMP, TTL_THRESHOLD};
+    use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+    use soroban_sdk::testutils::Ledger as _;
+
+    fn ttl_of(env: &Env, contract: &Address, key: &Datakey) -> u32 {
+        env.as_contract(contract, || env.storage().persistent().get_ttl(key))
+    }
+
+    fn joined<'a>(env: &Env) -> (RosterContractClient<'a>, Address) {
+        env.mock_all_auths();
+        let admin = Address::generate(env);
+        let user = Address::generate(env);
+        let (pay_token_client, pay_token_addr) = create_token_contract(env, &admin);
+        mint_tokens(&pay_token_client, &admin, &user, &100);
+        let roster = RosterContractClient::new(
+            env,
+            &env.register(RosterContract, (&admin, 10_u32, &pay_token_addr)),
+        );
+        roster.join(
+            &admin,
+            &user,
+            &String::from_val(env, &"Alice"),
+            &String::from_val(env, &"alice_canon"),
+        );
+        (roster, user)
+    }
+
+    #[test]
+    fn l3_writes_extend_what_they_touch() {
+        let env = Env::default();
+        let (roster, user) = joined(&env);
+        let id = &roster.address;
+
+        assert_eq!(env.as_contract(id, || env.storage().instance().get_ttl()), TTL_BUMP);
+        for key in [Datakey::Roster, Datakey::AdminList, Datakey::Member(user.clone())] {
+            assert_eq!(ttl_of(&env, id, &key), TTL_BUMP, "{:?}", key);
+        }
+    }
+
+    #[test]
+    fn l3_anyone_can_extend_an_idle_roster() {
+        let env = Env::default();
+        let (roster, user) = joined(&env);
+        let id = &roster.address;
+
+        env.ledger().with_mut(|li| {
+            li.sequence_number += TTL_BUMP - TTL_THRESHOLD + 100;
+        });
+        assert!(ttl_of(&env, id, &Datakey::Member(user.clone())) < TTL_THRESHOLD);
+
+        // no signature needed
+        env.set_auths(&[]);
+        roster.extend_ttl();
+        roster.extend_member_ttl(&user);
+
+        assert_eq!(env.as_contract(id, || env.storage().instance().get_ttl()), TTL_BUMP);
+        for key in [Datakey::Roster, Datakey::AdminList, Datakey::Member(user.clone())] {
+            assert_eq!(ttl_of(&env, id, &key), TTL_BUMP, "{:?}", key);
+        }
+        roster.extend_member_ttl(&Address::generate(&env));
+    }
+}
