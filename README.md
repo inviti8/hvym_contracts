@@ -111,6 +111,40 @@ and support two placeholders resolved by the deploy script at runtime:
 - `"native"`   → the network's XLM SAC address (resolved via
   `stellar contract id asset --asset native`)
 
+### Launch run (mainnet, pin service left out)
+
+The pin service is not deployed or registered for this launch, and OPUS
+earning is off (reward 0, no initial allocation). In order:
+
+```bash
+SKIP="--skip hvym_pin_service --skip hvym_pin_service_factory"
+
+# 1. Deploy. Changed contracts get new IDs, written to deployments.public.json
+python deploy_contracts.py --deployer-acct lepus-luminary-1 --network public $SKIP
+
+# 2. Fund the collective and attach the OPUS token (allocation 0)
+python hvym_post_deploy.py --deployer-acct lepus-luminary-1 --network public \
+  --fund-amount 30 --initial-opus-alloc 0
+
+# 3. Record the IDs in the registry (look first, then send)
+python register_contracts.py --deployer-acct lepus-luminary-1 --network public $SKIP --dry-run
+python register_contracts.py --deployer-acct lepus-luminary-1 --network public $SKIP
+
+# 4. Check, then commit deployments.public.json
+python verify_registry.py --network public
+```
+
+The registry is redeployed too, so its ID changes: every client that has
+the registry ID built in needs the new one.
+
+### Storage upkeep
+
+Run at least every 60 days, from any funded identity:
+
+```bash
+python extend_ttl.py --source <IDENTITY> --network public $SKIP
+```
+
 ### Post-deploy (collective funding + OPUS allocation)
 
 ```bash
