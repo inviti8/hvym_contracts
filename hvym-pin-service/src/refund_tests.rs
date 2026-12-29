@@ -193,6 +193,8 @@ fn m3_unrefundable_publisher_does_not_block_force_clear_slot() {
 fn m3_all_slots_poisoned_service_still_usable() {
     let s = setup();
     let bad = funded(&s);
+    // one publisher holding every slot needs the per-publisher cap lifted
+    s.svc.update_max_publisher_slots(&s.admin, &NUM_SLOTS);
     for i in 0..NUM_SLOTS {
         let cid = match i {
             0 => "Qm0", 1 => "Qm1", 2 => "Qm2", 3 => "Qm3", 4 => "Qm4",

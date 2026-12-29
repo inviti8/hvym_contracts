@@ -132,6 +132,14 @@ impl PinServiceContract {
             panic!("duplicate cid");
         }
 
+        // One publisher may hold only so many live slots. This does not stop
+        // someone who spreads over several accounts; the rising fee below is
+        // what makes that cost something.
+        let (live, held) = slots::count_live_slots(&e, Some(&caller), &config);
+        if held >= slots::publisher_slot_cap(&e) {
+            panic!("publisher slot limit reached");
+        }
+
         // Find available slot
         let slot_id = match slots::find_available_slot(&e, &config) {
             Some(id) => id,
@@ -143,12 +151,14 @@ impl PinServiceContract {
             slots::lazy_cleanup(&e, slot_id, &config, &token_client);
         }
 
-        // Transfer escrow + pin_fee
-        let total = escrow_amount as i128 + config.pin_fee as i128;
+        // Transfer escrow + fee. The fee rises once half the slots are live
+        // (see slots::pin_fee_at and current_pin_fee).
+        let fee = slots::pin_fee_at(config.pin_fee, live);
+        let total = escrow_amount as i128 + fee;
         token_client.transfer(&caller, &e.current_contract_address(), &total);
 
         // Track fees
-        config.fees_collected += config.pin_fee as i128;
+        config.fees_collected += fee;
 
         // Create slot
         let slot = PinSlot {
@@ -483,6 +493,21 @@ impl PinServiceContract {
         config.pin_fee
     }
 
+    /// What create_pin charges right now on top of the escrow: pin_fee while
+    /// at most half of the slots are live, then doubling with each further
+    /// live slot. Read this, not pin_fee, to know what a pin will cost.
+    pub fn current_pin_fee(e: Env) -> i128 {
+        let config: PinService = storage_g(e.clone(), Kind::Permanent, DataKey::PinService)
+            .expect("could not find config");
+        let (live, _) = slots::count_live_slots(&e, None, &config);
+        slots::pin_fee_at(config.pin_fee, live)
+    }
+
+    /// Most live slots one publisher may hold at a time.
+    pub fn max_publisher_slots(e: Env) -> u32 {
+        slots::publisher_slot_cap(&e)
+    }
+
     pub fn join_fee(e: Env) -> u32 {
         let config: PinService = storage_g(e, Kind::Permanent, DataKey::PinService)
             .expect("could not find config");
@@ -699,6 +724,18 @@ impl PinServiceContract {
         e.storage()
             .persistent()
             .set(&DataKey::PinService, &config);
+        true
+    }
+
+    /// Admin: set how many live slots one publisher may hold (1 to NUM_SLOTS).
+    pub fn update_max_publisher_slots(e: Env, caller: Address, new_max: u32) -> bool {
+        admin::require_admin_auth(&e, &caller);
+        if new_max == 0 || new_max > NUM_SLOTS {
+            panic!("max_publisher_slots must be between 1 and 10");
+        }
+        e.storage()
+            .persistent()
+            .set(&DataKey::PublisherSlotCap, &new_max);
         true
     }
 

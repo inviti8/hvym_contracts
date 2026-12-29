@@ -1171,15 +1171,11 @@ fn test_slot_reuse_after_expiration() {
 fn test_slot_attack_scenario() {
     let (env, client, admin, pay_token_client, _) = setup_test_env();
 
-    // Attacker fills all 10 slots
-    let attacker = Address::generate(&env);
-    mint_tokens(&pay_token_client, &admin, &attacker, &10_000_000);
-
+    // Attacker fills all 10 slots. One account may hold only a few live
+    // slots (see the M-4 tests below), so it takes an account per slot.
     for i in 0..NUM_SLOTS {
-        let cid = String::from_val(&env, &alloc::format!("QmAttack{}", i).as_str());
-        let filename = String::from_val(&env, &alloc::format!("attack{}.bin", i).as_str());
-        let gateway = String::from_val(&env, &"https://evil.test");
-        client.create_pin(&attacker, &cid, &filename, &gateway, &MIN_OFFER_PRICE, &MIN_PIN_QTY);
+        let cid = alloc::format!("QmAttack{}", i);
+        create_test_pin(&env, &client, &pay_token_client, &admin, cid.as_str());
     }
 
     assert_eq!(client.has_available_slots(), false);
@@ -1591,4 +1587,130 @@ fn test_lapsed_review_does_not_block_new_reports() {
     assert_eq!(client.flag_pinner(&old[0], &target), 1);
     assert_eq!(client.review_started(&target), None);
     assert!(client.try_slash_pinner(&admin, &target).is_err());
+}
+
+// =============================================================================
+// M-4: one cheap publisher must not be able to hold the whole service
+// =============================================================================
+
+fn pin_as<'a>(
+    env: &Env,
+    client: &PinServiceContractClient<'a>,
+    publisher: &Address,
+    cid_str: &str,
+) -> bool {
+    client
+        .try_create_pin(
+            publisher,
+            &String::from_val(env, &cid_str),
+            &String::from_val(env, &"testfile.bin"),
+            &String::from_val(env, &"https://gateway.test"),
+            &MIN_OFFER_PRICE,
+            &MIN_PIN_QTY,
+        )
+        .is_ok()
+}
+
+#[test]
+fn m4_one_publisher_cannot_hold_more_than_its_share_of_slots() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let attacker = Address::generate(&env);
+    mint_tokens(&pay_token_client, &admin, &attacker, &10_000_000);
+    let victim = Address::generate(&env);
+    mint_tokens(&pay_token_client, &admin, &victim, &100_000);
+
+    assert_eq!(client.max_publisher_slots(), 2);
+    let mut taken = 0;
+    for i in 0..NUM_SLOTS {
+        if pin_as(&env, &client, &attacker, alloc::format!("QmAttack{}", i).as_str()) {
+            taken += 1;
+        }
+    }
+    assert_eq!(taken, 2);
+    assert_eq!(client.get_all_slots().len(), 2);
+
+    // everyone else still gets in
+    assert!(pin_as(&env, &client, &victim, "QmVictim"));
+}
+
+#[test]
+fn m4_publisher_cap_counts_only_live_slots() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let publisher = Address::generate(&env);
+    mint_tokens(&pay_token_client, &admin, &publisher, &1_000_000);
+
+    assert!(pin_as(&env, &client, &publisher, "QmA"));
+    assert!(pin_as(&env, &client, &publisher, "QmB"));
+    assert!(!pin_as(&env, &client, &publisher, "QmC"));
+
+    // a cancelled slot no longer counts
+    client.cancel_pin(&publisher, &0);
+    assert!(pin_as(&env, &client, &publisher, "QmC"));
+    assert!(!pin_as(&env, &client, &publisher, "QmD"));
+
+    // neither do expired ones, even before anyone clears them
+    env.ledger().with_mut(|li| {
+        li.sequence_number += EPOCH_LENGTH * MAX_CYCLES + 1;
+    });
+    assert!(pin_as(&env, &client, &publisher, "QmD"));
+    assert!(pin_as(&env, &client, &publisher, "QmE"));
+    assert!(!pin_as(&env, &client, &publisher, "QmF"));
+}
+
+#[test]
+fn m4_fee_rises_once_half_the_slots_are_taken() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let fee = PIN_FEE as i128;
+    let escrow = (MIN_OFFER_PRICE * MIN_PIN_QTY) as i128;
+    let expected: [i128; 10] = [1, 1, 1, 1, 1, 2, 4, 8, 16, 32];
+
+    let mut total = 0;
+    for (i, multiple) in expected.iter().enumerate() {
+        assert_eq!(client.current_pin_fee(), fee * multiple);
+        let (publisher, _) = create_test_pin(
+            &env, &client, &pay_token_client, &admin, alloc::format!("QmFill{}", i).as_str(),
+        );
+        // the publisher paid exactly the escrow plus the fee quoted
+        assert_eq!(pay_token_client.balance(&publisher), 100_000 - escrow - fee * multiple);
+        total += fee * multiple;
+        assert_eq!(client.fees_collected(), total);
+    }
+    // filling the service costs 67 pin fees, not 10
+    assert_eq!(total, 67 * fee);
+
+    // escrow accounting is untouched: balance = fees + escrow of ten slots
+    assert_eq!(client.balance(), total + 10 * escrow);
+
+    // a slot freed by its publisher brings the fee back down one step
+    let slot9 = client.get_slot(&9);
+    client.cancel_pin(&slot9.publisher, &9);
+    assert_eq!(client.current_pin_fee(), fee * 32);
+
+    // and expired slots do not count at all
+    env.ledger().with_mut(|li| {
+        li.sequence_number += EPOCH_LENGTH * MAX_CYCLES + 1;
+    });
+    assert_eq!(client.current_pin_fee(), fee);
+}
+
+#[test]
+fn m4_admin_sets_the_publisher_cap_within_bounds() {
+    let (env, client, admin, pay_token_client, _) = setup_test_env();
+    let publisher = Address::generate(&env);
+    mint_tokens(&pay_token_client, &admin, &publisher, &1_000_000);
+
+    assert!(client.try_update_max_publisher_slots(&admin, &0).is_err());
+    assert!(client.try_update_max_publisher_slots(&admin, &(NUM_SLOTS + 1)).is_err());
+    let stranger = Address::generate(&env);
+    assert!(client.try_update_max_publisher_slots(&stranger, &5).is_err());
+
+    client.update_max_publisher_slots(&admin, &1);
+    assert_eq!(client.max_publisher_slots(), 1);
+    assert!(pin_as(&env, &client, &publisher, "QmA"));
+    assert!(!pin_as(&env, &client, &publisher, "QmB"));
+
+    // without the admin's signature nothing changes
+    env.set_auths(&[]);
+    assert!(client.try_update_max_publisher_slots(&admin, &10).is_err());
+    assert_eq!(client.max_publisher_slots(), 1);
 }

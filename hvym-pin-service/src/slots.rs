@@ -1,7 +1,8 @@
 use soroban_sdk::{symbol_short, Address, Env, token};
 
 use crate::types::{
-    DataKey, PinService, PinSlot, RefundOwedEvent, UnpinEvent, EPOCH_LENGTH, NUM_SLOTS,
+    DataKey, PinService, PinSlot, RefundOwedEvent, UnpinEvent, DEFAULT_PUBLISHER_SLOT_CAP,
+    EPOCH_LENGTH, NUM_SLOTS, SURCHARGE_FREE_SLOTS,
 };
 use crate::storage::{storage_has, storage_remove};
 
@@ -128,6 +129,47 @@ pub fn check_duplicate_cid(
         }
     }
     false
+}
+
+/// (live slots in total, live slots held by `publisher`). Expired slots are
+/// not counted: anyone can clear them and create_pin reuses them.
+pub fn count_live_slots(env: &Env, publisher: Option<&Address>, config: &PinService) -> (u32, u32) {
+    let mut live = 0;
+    let mut held = 0;
+    for i in 0..NUM_SLOTS {
+        let key = DataKey::Slot(i);
+        if storage_has(env, &key) {
+            let slot: PinSlot = env.storage().persistent().get(&key).unwrap();
+            if !is_expired(&slot, env, config) {
+                live += 1;
+                if publisher == Some(&slot.publisher) {
+                    held += 1;
+                }
+            }
+        }
+    }
+    (live, held)
+}
+
+/// Most live slots one publisher may hold.
+pub fn publisher_slot_cap(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::PublisherSlotCap)
+        .unwrap_or(DEFAULT_PUBLISHER_SLOT_CAP)
+}
+
+/// Fee for taking a slot when `live` slots are already taken.
+///
+/// The base pin_fee applies while at most half of the slots are in use.
+/// After that the fee doubles for each further live slot (2x, 4x, 8x, 16x,
+/// 32x for the last one), so occupying the whole service costs 67 pin fees
+/// per slot lifetime instead of 10, and the slots that keep the service
+/// usable for others are the expensive ones. The fee is not refunded on
+/// cancel_pin.
+pub fn pin_fee_at(pin_fee: u32, live: u32) -> i128 {
+    let doublings = live.saturating_sub(SURCHARGE_FREE_SLOTS - 1).min(NUM_SLOTS);
+    (pin_fee as i128) << doublings
 }
 
 pub fn delete_slot(env: &Env, slot_id: u32) {

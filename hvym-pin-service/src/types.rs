@@ -10,6 +10,13 @@ pub const NUM_SLOTS: u32 = 10;
 pub const EPOCH_LENGTH: u32 = 12;
 pub const DAY_IN_LEDGERS: u32 = 17_280;
 
+/// How many live slots one publisher may hold unless an admin changes it
+/// (update_max_publisher_slots).
+pub const DEFAULT_PUBLISHER_SLOT_CAP: u32 = 2;
+/// Slots that can be live before taking another one costs more than the
+/// base pin_fee. From here on the fee doubles with every further live slot.
+pub const SURCHARGE_FREE_SLOTS: u32 = NUM_SLOTS / 2;
+
 // TTL constants
 pub const INSTANCE_BUMP_AMOUNT: u32 = 7 * DAY_IN_LEDGERS;
 pub const INSTANCE_LIFETIME_THRESHOLD: u32 = INSTANCE_BUMP_AMOUNT - DAY_IN_LEDGERS;
@@ -42,6 +49,9 @@ pub enum DataKey {
     /// Escrow owed to a publisher whose refund could not be delivered when
     /// its slot was freed (i128). Paid out by claim_refund.
     Refund(Address),
+    /// Most live slots one publisher may hold (u32). Absent means
+    /// DEFAULT_PUBLISHER_SLOT_CAP.
+    PublisherSlotCap,
 }
 
 // =============================================================================
