@@ -68,6 +68,9 @@ pub enum DataKey {
     AllApps(u32),
     /// Total number of registered apps (u32).
     AppCount,
+    /// (app, nonce): a rotate payload with this nonce has been used for
+    /// this app and is not accepted again.
+    RotateNonce(Address, u64),
 }
 
 #[contracttype]
@@ -266,6 +269,17 @@ impl CertRegistryContract {
         }
         e.crypto()
             .ed25519_verify(&record.member_pubkey, &auth_payload, &auth_signature);
+
+        // A rotate payload is good once. Without this, an app that kept an
+        // older member-signed payload could submit it again later and roll
+        // its fingerprint back to a CA that had been rotated away (L-2).
+        // The nonce only has to be unused for this app; signers may keep
+        // choosing it at random.
+        let nonce_key = DataKey::RotateNonce(app_address.clone(), nonce);
+        if e.storage().persistent().has(&nonce_key) {
+            panic!("nonce already used");
+        }
+        pset(&e, &nonce_key, &true);
 
         record.fingerprint = new_fingerprint.clone();
         record.expires_at = new_expires_at;

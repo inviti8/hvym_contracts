@@ -1333,3 +1333,81 @@ mod l3_ttl {
         client.extend_page_ttl(&99);
     }
 }
+
+// ── L-2: a rotate payload cannot be replayed ────────────────────────────────
+
+#[test]
+fn l2_old_rotate_payload_cannot_roll_the_fingerprint_back() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = setup(&env);
+
+    let (sk, member_pk) = make_member(&env, 0xD1);
+    let app = Address::generate(&env);
+    let fp1 = fingerprint(&env, 0x01);
+    let fp2 = fingerprint(&env, 0x02);
+    let fp3 = fingerprint(&env, 0x03);
+    let exp = FUTURE_EXP;
+
+    let args = make_register_args(
+        &env, &sk, app.clone(), member_pk.clone(),
+        AppKind::Pintheon, fp1, exp, 1,
+    );
+    client.register_app_ca(
+        &args.app, &args.member_pk, &args.kind, &args.fp, &args.alg,
+        &args.expires_at, &args.nonce, &args.payload, &args.signature,
+    );
+
+    // rotate to fp2 with nonce 1 (the register nonce does not count as used)
+    let canon2 = canonical_rotate(&app, &fp2, exp, 1);
+    let (payload2, sig2) = (bytes_of(&env, &canon2), sign(&env, &sk, &canon2));
+    client.rotate_app_ca(&app, &fp2, &exp, &1u64, &payload2, &sig2);
+
+    // rotate to fp3 with nonce 2: fp2 is now retired
+    let canon3 = canonical_rotate(&app, &fp3, exp, 2);
+    let (payload3, sig3) = (bytes_of(&env, &canon3), sign(&env, &sk, &canon3));
+    client.rotate_app_ca(&app, &fp3, &exp, &2u64, &payload3, &sig3);
+    assert_eq!(client.get_app_ca(&app).unwrap().fingerprint, fp3);
+
+    // the app replays the still-valid, member-signed nonce-1 payload
+    assert!(client
+        .try_rotate_app_ca(&app, &fp2, &exp, &1u64, &payload2, &sig2)
+        .is_err());
+    let rec = client.get_app_ca(&app).unwrap();
+    assert_eq!(rec.fingerprint, fp3);
+    assert_eq!(rec.serial, 3);
+    assert!(!client.is_trusted(&app, &fp2));
+
+    // going back to fp2 on purpose still works with a fresh member signature
+    let canon4 = canonical_rotate(&app, &fp2, exp, 3);
+    let (payload4, sig4) = (bytes_of(&env, &canon4), sign(&env, &sk, &canon4));
+    client.rotate_app_ca(&app, &fp2, &exp, &3u64, &payload4, &sig4);
+    assert_eq!(client.get_app_ca(&app).unwrap().fingerprint, fp2);
+}
+
+#[test]
+fn l2_nonces_are_per_app() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let client = setup(&env);
+    let (sk, member_pk) = make_member(&env, 0xD2);
+
+    for seed in [0x0Au8, 0x0B] {
+        let app = Address::generate(&env);
+        let args = make_register_args(
+            &env, &sk, app.clone(), member_pk.clone(),
+            AppKind::Pintheon, fingerprint(&env, seed), FUTURE_EXP, 1,
+        );
+        client.register_app_ca(
+            &args.app, &args.member_pk, &args.kind, &args.fp, &args.alg,
+            &args.expires_at, &args.nonce, &args.payload, &args.signature,
+        );
+        // both apps use nonce 5
+        let fp = fingerprint(&env, seed + 0x10);
+        let canon = canonical_rotate(&app, &fp, FUTURE_EXP, 5);
+        client.rotate_app_ca(
+            &app, &fp, &FUTURE_EXP, &5u64, &bytes_of(&env, &canon), &sign(&env, &sk, &canon),
+        );
+        assert_eq!(client.get_app_ca(&app).unwrap().fingerprint, fp);
+    }
+}

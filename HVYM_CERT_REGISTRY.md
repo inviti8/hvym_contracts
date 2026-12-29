@@ -245,19 +245,18 @@ Sorted key order: `a, i, n`.
 
 ### Replay
 
-The nonce `n` is a uniqueness tag, not a server-tracked counter. The
-contract does not store nonces (would require per-`(member, intent)`
-storage and rent — not worth it for the actual replay risk):
+The nonce `n` is a uniqueness tag, not a counter: any value not used
+before for the same app is accepted. The contract stores nonces for
+rotation only:
 
 - **Register replay**: `register_app_ca` rejects if a record exists for
   `app_address`. Replay impossible after the first success.
-- **Rotate replay**: each rotation requires the Portal to mint a fresh
-  token (member must consent in-process). Replay would set the
-  fingerprint to a *previously-signed* value, which is the kind of
-  rollback the artist would notice if it mattered. We accept this in
-  v1; tighter replay protection (e.g., monotonic `serial` check
-  against the rotate payload) is on the menu if the testnet
-  measurements show it's free.
+- **Rotate replay**: `rotate_app_ca` records `(app_address, n)` and
+  rejects a rotate payload whose nonce was already used for that app
+  ("nonce already used"). An old member-signed rotate payload therefore
+  cannot be submitted again to roll the fingerprint back to a CA that
+  was rotated away. Rotating back on purpose needs a fresh token with a
+  new nonce.
 - **Member-revoke replay**: `Active → Revoked` is terminal. Replaying
   a revoke against an already-revoked record is a no-op (panics with
   "already revoked"). No corruption surface.
