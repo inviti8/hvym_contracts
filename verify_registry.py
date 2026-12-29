@@ -49,7 +49,7 @@ NETWORKS = {
         "expected_deployer_markers": ("TESTNET_DEPLOYER", "testnet"),
     },
     "public": {
-        "rpc_url": "https://stellar-soroban-public.nodies.app",
+        "rpc_url": "https://mainnet.sorobanrpc.com",
         "passphrase": "Public Global Stellar Network ; September 2015",
         "registry_kind": NetworkKind.Mainnet,
         "default_deployments_file": "deployments.public.json",
